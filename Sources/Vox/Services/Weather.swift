@@ -21,7 +21,7 @@ enum Weather {
             coord = CLLocationCoordinate2D(latitude: approx.lat, longitude: approx.lon)
             name = approx.city
         }
-        guard let coord else { return "I don't know where you are. Allow Location for Vox in System Settings, or say, weather in Mumbai." }
+        guard let coord else { return "I don't know where you are. Allow Location for ENTITY Voice in System Settings, or say, weather in Mumbai." }
 
         let metric = Locale.current.measurementSystem != .us
         var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!

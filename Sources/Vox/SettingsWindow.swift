@@ -40,7 +40,7 @@ final class SettingsWindow {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
-            w.title = "Vox"
+            w.title = "ENTITY Voice"
             w.isReleasedWhenClosed = false
             w.center()
             window = w
@@ -97,14 +97,14 @@ private struct WelcomePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
-            Text("Meet Vox").font(.system(size: 34, weight: .bold, design: .rounded))
+            Text("Meet ENTITY Voice").font(.system(size: 34, weight: .bold, design: .rounded))
             Text("A voice assistant that runs on your Mac. Speech is recognized on-device, commands start while you're still talking, and it barely touches your battery.")
                 .font(.title3).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 12) {
                 tip("waveform", "Say “Hey Vox”, then your command. Or hold ⌥ Space and talk.")
                 tip("bolt.fill", "Chain things: “open Safari and YouTube and play a random LTT video”.")
-                tip("checkmark.shield.fill", "Vox asks before sending messages or shutting down.")
-                tip("menubar.rectangle", "Find Vox in the menu bar. Everything is in Settings.")
+                tip("checkmark.shield.fill", "ENTITY Voice asks before sending messages or shutting down.")
+                tip("menubar.rectangle", "Find ENTITY Voice in the menu bar. Everything is in Settings.")
             }
             Button {
                 next()
@@ -142,12 +142,12 @@ private struct GeneralPane: View {
                     ForEach(Settings.Feedback.allCases) { Text($0.title).tag($0) }
                 }
                 Toggle("Sound effects", isOn: $settings.soundEffects)
-                Toggle("Open Vox at login", isOn: $login)
+                Toggle("Open ENTITY Voice at login", isOn: $login)
                     .onChange(of: login) { _, v in Settings.shared.launchAtLogin = v; login = Settings.shared.launchAtLogin }
             }
             Section("Privacy") {
                 Toggle("Look up answers on the web", isOn: $settings.webAnswers)
-                Text("Speech is always recognized on this Mac. When you ask a question, Vox sends just the question to DuckDuckGo and answers from the results; turn this off to answer from the on-device model alone. Weather, exchange rates and song lookups also go to the web, but only when you ask for them.")
+                Text("Speech is always recognized on this Mac. When you ask a question, ENTITY Voice sends just the question to DuckDuckGo and answers from the results; turn this off to answer from the on-device model alone. Weather, exchange rates and song lookups also go to the web, but only when you ask for them.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Spotify") {
@@ -167,7 +167,7 @@ private struct VoicePane: View {
 
     var body: some View {
         Form {
-            Section("Vox's voice (American English)") {
+            Section("Speaking voice (American English)") {
                 Picker("Voice", selection: $settings.voiceID) {
                     Text("Best available").tag("")
                     ForEach(voices, id: \.identifier) { v in
@@ -178,7 +178,7 @@ private struct VoicePane: View {
                     Text("Speed")
                     Slider(value: $settings.speechRate, in: 0.4...0.62)
                 }
-                Button("Test Voice") { speak("Hi, I'm Vox. It's \(Date().formatted(date: .omitted, time: .shortened)), and I'm ready when you are.") }
+                Button("Test Voice") { speak("Hi, I'm ENTITY Voice. It's \(Date().formatted(date: .omitted, time: .shortened)), and I'm ready when you are.") }
             }
             if !settings.hasHighQualityVoice {
                 Section {
@@ -202,7 +202,7 @@ private struct PermissionsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Permissions").font(.largeTitle.bold())
-            Text("Vox needs the first two to work. The rest unlock more commands. Your voice never leaves your Mac; only web lookups you ask for go out (questions, weather, songs, exchange rates).")
+            Text("ENTITY Voice needs the first two to work. The rest unlock more commands. Your voice never leaves your Mac; only web lookups you ask for go out (questions, weather, songs, exchange rates).")
                 .foregroundStyle(.secondary)
             ForEach(Permissions.Kind.allCases) { kind in
                 row(kind)
@@ -278,7 +278,7 @@ private struct AboutPane: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
-            Text("Vox").font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("ENTITY Voice").font(.system(size: 30, weight: .bold, design: .rounded))
             Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
                 .foregroundStyle(.secondary)
             Text("On-device speech recognition (Apple SpeechAnalyzer) and language model (Apple Intelligence). Your voice never leaves this Mac; questions you ask can be looked up on DuckDuckGo (Settings → General → Privacy).")

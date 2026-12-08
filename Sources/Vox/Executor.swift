@@ -197,7 +197,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             return .done
 
         case .appleScript(let src, _):
-            return await Script.run(src) != nil ? .done : .failed("That didn't work. Allow Vox to control System Events in Settings.")
+            return await Script.run(src) != nil ? .done : .failed("That didn't work. Allow ENTITY Voice to control System Events in Settings.")
 
         case .wifi(let on):
             SystemControl.run("/usr/sbin/networksetup", ["-setairportpower", await Self.wifiDevice(), on ? "on" : "off"])
@@ -258,7 +258,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
                     make new note with properties {body:"\(Messaging.escape(text))"}
                 end tell
                 """, timeout: 15) != nil
-            return ok ? .info("Noted.") : .failed("I couldn't create the note. Allow Vox to control Notes in System Settings.")
+            return ok ? .info("Noted.") : .failed("I couldn't create the note. Allow ENTITY Voice to control Notes in System Settings.")
 
         case .weather(let place, let day, let rain):
             return .info(await Weather.report(place: place, dayOffset: day, askingRain: rain))
@@ -339,7 +339,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         for t in apps {
             let (id, name) = t == .spotify ? (Spotify.bundleID, "Spotify") : ("com.apple.Music", "Music")
             if Spotify.isInstalled || t == .music, !(await Script.allowed(id)) {
-                return .failed("Allow Vox to control \(name) in System Settings, Privacy and Security, Automation.")
+                return .failed("Allow ENTITY Voice to control \(name) in System Settings, Privacy and Security, Automation.")
             }
         }
         return nil
@@ -421,7 +421,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     private func message(to: String, body: String, via: Messaging.Channel) async -> Outcome {
         guard let person = await Messaging.find(to) else {
             return .failed(Messaging.contactsAllowed ? "I couldn't find \(to) in your contacts."
-                           : "I need access to your contacts. Turn it on in Vox Settings, Permissions.")
+                           : "I need access to your contacts. Turn it on in ENTITY Voice Settings, Permissions.")
         }
         switch via {
         case .whatsApp:
@@ -454,7 +454,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
                 if address == nil { return .failed("\(p.name) has no email address.") }
             } else {
                 return .failed(Messaging.contactsAllowed ? "I couldn't find \(to) in your contacts."
-                               : "I need access to your contacts. Turn it on in Vox Settings, Permissions.")
+                               : "I need access to your contacts. Turn it on in ENTITY Voice Settings, Permissions.")
             }
         }
         guard Messaging.composeEmail(to: address, subject: subject, body: body) else { return .failed("I couldn't open Mail.") }
@@ -556,9 +556,9 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.path ?? NSHomeDirectory() + "/Desktop"
-        var path = desktop + "/Vox Screenshot \(f.string(from: now)).png"
+        var path = desktop + "/ENTITY Voice Screenshot \(f.string(from: now)).png"
         var n = 2
-        while FileManager.default.fileExists(atPath: path) { path = desktop + "/Vox Screenshot \(f.string(from: now)) (\(n)).png"; n += 1 }
+        while FileManager.default.fileExists(atPath: path) { path = desktop + "/ENTITY Voice Screenshot \(f.string(from: now)) (\(n)).png"; n += 1 }
         return path
     }
 

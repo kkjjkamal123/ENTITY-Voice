@@ -20,6 +20,8 @@ enum Wake {
     static let weakOnly: Set<String> = ["folks", "books", "bucks"]
     static let weakLead: Set<String> = ["he", "a", "they", "the"]
     static let fused: Set<String> = ["heyvox", "hayvox", "heybox", "heyfox", "heyworks", "heywalks", "hivox"]
+    /// "Hey Entity", the app's name: strong after any greeting, never a weak wake ("the entity …" is English).
+    static let name: Set<String> = ["entity"]
 
     /// Any word that can begin a wake phrase (the command stream waits to see what follows it).
     static let anyLead = lead.union(softLead)
@@ -31,6 +33,7 @@ enum Wake {
             if fused.contains(norm[i]) { return Match(next: i + 1, strong: true) }
             guard i + 1 < norm.count else { break }
             let w = norm[i + 1]
+            if anyLead.contains(norm[i]), name.contains(w) { return Match(next: i + 2, strong: true) }
             if lead.contains(norm[i]), distinct.contains(w) || common.contains(w) || close(w) { return Match(next: i + 2, strong: true) }
             if softLead.contains(norm[i]), distinct.contains(w) && !["box", "fox", "fax", "box's", "fox's"].contains(w) || w == "vox" {
                 return Match(next: i + 2, strong: true)

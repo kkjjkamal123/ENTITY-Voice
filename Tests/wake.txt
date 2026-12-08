@@ -19,3 +19,8 @@ yo vox next|strong
 I said hi books are great|none
 a box of chocolates|none
 the vox app is cool|weak
+hey entity open safari|strong
+Hey, Entity. What time is it?|strong
+okay entity next song|strong
+the entity was never found|none
+He entity|none

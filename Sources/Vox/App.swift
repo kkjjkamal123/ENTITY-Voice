@@ -57,6 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         UNUserNotificationCenter.current().delegate = self
         Schedule.shared.restore()
+        // A login item registered by an older copy (1.3's /Applications/Vox.app) points at the old path.
+        let d = UserDefaults.standard
+        if d.string(forKey: "appPath") != Bundle.main.bundlePath {
+            if settings.launchAtLogin { settings.launchAtLogin = false; settings.launchAtLogin = true }
+            d.set(Bundle.main.bundlePath, forKey: "appPath")
+        }
 
         if !settings.onboarded {
             SettingsWindow.shared.show(.welcome)
@@ -79,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             } catch {
                 NSLog("Vox: speech setup failed: \(error)")
                 if attempt == 0 {
-                    alert("Speech setup failed", "\(error.localizedDescription)\n\nCheck that your language is supported for on-device dictation and that the Mac is online. Vox will keep trying.")
+                    alert("Speech setup failed", "\(error.localizedDescription)\n\nCheck that your language is supported for on-device dictation and that the Mac is online. ENTITY Voice will keep trying.")
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.prepareSpeech(attempt: attempt + 1) }
             }
@@ -381,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 hud.hide()
             } catch {
                 NSLog("Vox: start failed: \(error)")
-                hud.note("Microphone unavailable. Check Vox Settings → Permissions.")
+                hud.note("Microphone unavailable. Check ENTITY Voice Settings → Permissions.")
                 hud.setListening(false)
                 hud.hide(after: 3)
             }
@@ -409,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             h.isEnabled = false
         }
 
-        menu.addItem(item("Talk to Vox", #selector(talk), " ", [.option]))
+        menu.addItem(item("Talk to ENTITY Voice", #selector(talk), " ", [.option]))
         let hf = item("Listen for “Hey Vox”", #selector(toggleHandsFree))
         hf.state = settings.handsFree ? .on : .off
         menu.addItem(hf)
@@ -440,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             m.isEnabled = false
         }
         menu.addItem(.separator())
-        menu.addItem(item("Quit Vox", #selector(NSApplication.terminate(_:)), "q"))
+        menu.addItem(item("Quit ENTITY Voice", #selector(NSApplication.terminate(_:)), "q"))
     }
 
     private func item(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
@@ -498,7 +504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     if Spotify.Credentials.save(id: i, secret: s) {
                         alert("Spotify connected", "Say “Hey Vox, play Kesariya”.")
                     } else {
-                        alert("Couldn’t save to the Keychain", "Spotify accepted them, but macOS didn’t let Vox store them. Try again.")
+                        alert("Couldn’t save to the Keychain", "Spotify accepted them, but macOS didn’t let ENTITY Voice store them. Try again.")
                     }
                 } else {
                     alert("Spotify didn’t accept those", "Check the Client ID and Secret and try again.")
@@ -517,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if awake || (listener.running && !listener.continuous) { symbol = "waveform.circle.fill" }
         else if listener.running { symbol = "ear" }             // waiting for "Hey Vox"
         else { symbol = "waveform.circle" }
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Vox")
+        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "ENTITY Voice")
     }
 
     private func alert(_ title: String, _ text: String) {

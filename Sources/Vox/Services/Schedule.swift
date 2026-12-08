@@ -35,7 +35,7 @@ final class Schedule {
     // MARK: Calendar
 
     func agenda(dayOffset: Int) async -> String {
-        guard await access(.event) else { return "I need access to your calendars. Turn it on in Vox Settings." }
+        guard await access(.event) else { return "I need access to your calendars. Turn it on in ENTITY Voice Settings." }
         let cal = Calendar.current
         let start = cal.startOfDay(for: cal.date(byAdding: .day, value: dayOffset, to: Date())!)
         let end = cal.date(byAdding: .day, value: 1, to: start)!
@@ -51,7 +51,7 @@ final class Schedule {
     }
 
     func nextEvent() async -> String {
-        guard await access(.event) else { return "I need access to your calendars. Turn it on in Vox Settings." }
+        guard await access(.event) else { return "I need access to your calendars. Turn it on in ENTITY Voice Settings." }
         let events = store.events(matching: store.predicateForEvents(withStart: Date(), end: Date().addingTimeInterval(14 * 86400), calendars: nil))
             .filter { !$0.isAllDay }.sorted { $0.startDate < $1.startDate }
         guard let e = events.first else { return "No upcoming events in the next two weeks." }
@@ -59,7 +59,7 @@ final class Schedule {
     }
 
     func addEvent(_ text: String) async -> String {
-        guard await access(.event) else { return "I need access to your calendars. Turn it on in Vox Settings." }
+        guard await access(.event) else { return "I need access to your calendars. Turn it on in ENTITY Voice Settings." }
         guard let (date, rest) = Self.extractDate(text) else { return "When should I schedule it? Try: add meeting with Rahul tomorrow at 5." }
         let e = EKEvent(eventStore: store)
         e.title = rest.isEmpty ? "Event" : rest.prefix(1).uppercased() + rest.dropFirst()
@@ -71,7 +71,7 @@ final class Schedule {
     }
 
     func addReminder(_ text: String, inSeconds: Int?) async -> String {
-        guard await access(.reminder) else { return "I need access to Reminders. Turn it on in Vox Settings." }
+        guard await access(.reminder) else { return "I need access to Reminders. Turn it on in ENTITY Voice Settings." }
         let r = EKReminder(eventStore: store)
         var title = text
         var due: Date?

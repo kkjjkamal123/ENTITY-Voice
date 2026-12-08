@@ -160,7 +160,7 @@ final class Brain {
         // the on-device model alone).
         let facts = Settings.shared.webAnswers ? await WebSearch.snippets(question) : []
         let session = LanguageModelSession(instructions: """
-            You are Vox, a friendly voice assistant on a Mac. Answer in one or two short spoken sentences, no lists or markdown. \
+            You are ENTITY Voice, a friendly voice assistant on a Mac. Answer in one or two short spoken sentences, no lists or markdown. \
             The user is in India unless they say otherwise. \
             If search results are given, base the answer on them and prefer them over your own memory. \
             If you don't know, say so briefly.

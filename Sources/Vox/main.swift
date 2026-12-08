@@ -52,7 +52,7 @@ if args.contains("--self-test") {
         check("youtube title escapes", YouTube.decodeJSONString(#"Tom \u0026 Jerry \"Live\" caf\u00e9"#), "Tom & Jerry \"Live\" café")
         check("youtube title, broken escape kept", YouTube.decodeJSONString(#"bad \x"#), #"bad \x"#)
         let shot = Executor.screenshotPath(now: Date(timeIntervalSince1970: 0))
-        check("screenshot name", shot.hasSuffix(".png") && shot.contains("/Vox Screenshot 19") ? "ok" : shot, "ok")
+        check("screenshot name", shot.hasSuffix(".png") && shot.contains("/ENTITY Voice Screenshot 19") ? "ok" : shot, "ok")
         check("screenshot names differ", Executor.screenshotPath() != Executor.screenshotPath(now: Date().addingTimeInterval(1)) ? "ok" : "same", "ok")
         check("percent", Calc.evaluate("15 percent of 2400").map(Calc.format), "360")
         check("power", Calc.evaluate("2 to the power of 10").map(Calc.format), "1024")

@@ -106,7 +106,7 @@ enum Parser {
         add(["previous track", "previous song", "last song", "play the previous song", "play previous song", "go back a song",
              "play the last song", "play that again"], .player(.previous))
         add(["take screenshot", "screenshot", "take a screenshot", "capture screen"],
-            .shell("/usr/sbin/screencapture", ["-x", NSHomeDirectory() + "/Desktop/Vox Screenshot.png"], label: "Screenshot"))
+            .shell("/usr/sbin/screencapture", ["-x", NSHomeDirectory() + "/Desktop/ENTITY Voice Screenshot.png"], label: "Screenshot"))
         add(["lock screen", "lock", "lock computer", "lock mac", "lock my mac"], .keys(cmd("q", [.cmd, .ctrl]), label: "Lock"))
         add(["sleep display", "turn off display", "turn off screen", "screen off"], .shell("/usr/bin/pmset", ["displaysleepnow"], label: "Display off"))
         add(["dark mode", "toggle dark mode", "turn on dark mode", "enable dark mode", "light mode", "turn on light mode", "turn off dark mode", "disable dark mode"],

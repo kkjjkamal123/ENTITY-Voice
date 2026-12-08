@@ -31,7 +31,7 @@ final class AppIndex: @unchecked Sendable {
                 let name = String(item.dropLast(4))
                 let key = name.lowercased()
                 if root == "/System/Library/CoreServices" && key != "finder" { continue }
-                if key == "vox" { continue }   // ourselves: "hey vox" must never mean "open Vox"
+                if key == "vox" || key == "entity voice" { continue }   // ourselves: the wake word must never mean "open" this app
                 if apps[key] == nil { apps[key] = App(name: name, url: URL(fileURLWithPath: root).appendingPathComponent(item)) }
             }
         }
