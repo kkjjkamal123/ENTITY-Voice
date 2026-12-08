@@ -202,7 +202,7 @@ final class Listener: @unchecked Sendable {
         }
         // The format is only known once the capture or engine exists; buffers are handled further down.
         let sink = BufferSink()
-        if let builtIn, let c = MicCapture(device: builtIn, onBuffer: { sink.handle?($0) }) {
+        if let builtIn, let c = MicCapture(device: builtIn, onBuffer: { @Sendable in sink.handle?($0) }) {
             capture = c
             micFormat = c.format
             c.onError = { [weak self] in
@@ -271,7 +271,7 @@ final class Listener: @unchecked Sendable {
         // The buffer handler runs on the audio thread: it reads only these copies, never the main-actor properties
         // (which a later start or a settings change can rewrite while it runs).
         let isContinuous = continuous, silenceTimeout = silenceTimeout
-        sink.handle = { [weak self] buffer in
+        sink.handle = { @Sendable [weak self, micFormat] buffer in
             guard let self else { return }
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / micFormat.sampleRate) + 32
             guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
@@ -296,7 +296,7 @@ final class Listener: @unchecked Sendable {
         } else {
             // ~100 ms buffers: small enough for low latency, large enough to keep wakeups rare.
             let bufferSize = AVAudioFrameCount(micFormat.sampleRate / 10)
-            audio.inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: micFormat) { buffer, _ in sink.handle?(buffer) }
+            audio.inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: micFormat) { @Sendable buffer, _ in sink.handle?(buffer) }
             tapInstalled = true
             audio.prepare()
             try audio.start()
@@ -428,5 +428,5 @@ final class Listener: @unchecked Sendable {
 
 /// Lets the audio callback be created before the buffer handler that needs the final format.
 private final class BufferSink: @unchecked Sendable {
-    var handle: ((AVAudioPCMBuffer) -> Void)?
+    var handle: (@Sendable (AVAudioPCMBuffer) -> Void)?
 }

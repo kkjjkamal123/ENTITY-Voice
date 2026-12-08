@@ -13,7 +13,7 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
     let format: AVAudioFormat
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "vox.mic", qos: .userInitiated)
-    private let onBuffer: (AVAudioPCMBuffer) -> Void
+    private let onBuffer: @Sendable (AVAudioPCMBuffer) -> Void
     private var pending: AVAudioPCMBuffer      // touched only on `queue`
     var onError: () -> Void = {}
     private var observers: [NSObjectProtocol] = []
@@ -24,7 +24,7 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
             .first { $0.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn) }
     }
 
-    init?(device: AVCaptureDevice, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) {
+    init?(device: AVCaptureDevice, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 1),
               let pending = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Self.rate / 10) + 16384),   // room for any chunk size
               let input = try? AVCaptureDeviceInput(device: device) else { return nil }
