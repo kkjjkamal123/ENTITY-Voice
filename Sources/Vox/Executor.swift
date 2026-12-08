@@ -428,7 +428,8 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             guard let phone = person.phones.first else { return .failed("\(person.name) has no phone number for WhatsApp.") }
             guard Messaging.openWhatsApp(body, phone: phone) else { return .failed("I couldn't open WhatsApp.") }
             return confirm("Send \"\(body)\" to \(person.name) on WhatsApp?") {
-                await self.waitForFront("net.whatsapp.WhatsApp")
+                // Return goes to whatever app is in front, so only press it in WhatsApp.
+                guard await self.bringToFront("net.whatsapp.WhatsApp") else { return .failed("WhatsApp isn't in front, so I didn't send it.") }
                 Keyboard.press(Key.Combo(key: Key.code["return"]!, mods: []))
                 return .info("Sent.")
             }
@@ -460,7 +461,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         let mailIsDefault = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:x@y.z")!)?.lastPathComponent == "Mail.app"
         guard body != nil, address != nil, mailIsDefault else { return .info("Your draft is ready.") }
         return confirm("Send the email to \(name ?? "them")?") {
-            await self.waitForFront("com.apple.mail")
+            guard await self.bringToFront("com.apple.mail") else { return .failed("Mail isn't in front, so I didn't send it.") }
             Keyboard.press(Key.Combo(key: Key.code["d"]!, mods: [.cmd, .shift]))
             return .info("Email sent.")
         }
@@ -486,14 +487,22 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     /// Short, bounded wait for an app to take focus; cheap 50 ms polls, at most 3 s.
-    private func waitForFront(_ bundleID: String) async {
+    @discardableResult
+    private func waitForFront(_ bundleID: String) async -> Bool {
         for _ in 0..<60 {
             if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID {
                 try? await Task.sleep(for: .milliseconds(60))
-                return
+                return true
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        return false
+    }
+
+    /// The user may have switched apps while answering, so bring the app back before keying into it.
+    private func bringToFront(_ bundleID: String) async -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
+        return await waitForFront(bundleID)
     }
 
     private static func defaultBrowser() -> AppIndex.App? {
