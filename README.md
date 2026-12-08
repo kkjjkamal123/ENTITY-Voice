@@ -1,14 +1,16 @@
 <div align="center">
 
-<img src="docs/icon.png" width="110" alt="Vox icon">
+<img src="docs/icon.png" width="110" alt="ENTITY Voice icon">
 
-# Vox
+# ENTITY Voice
 
 **Hands-free voice control for macOS. On-device, instant, and it finishes what you ask.**
 
-[![Download](https://img.shields.io/badge/Download-Vox%201.3%20(.dmg)-2f6feb?style=for-the-badge&logo=apple)](../../releases/latest)
-![Tests](https://img.shields.io/badge/tests-134%20cases-brightgreen?style=for-the-badge)
-<!-- 124 run without Apple Intelligence; the 10 model cases need it -->
+<sub>Formerly <b>Vox</b>. The wake word is still “Hey Vox”.</sub>
+
+[![Download](https://img.shields.io/badge/Download-ENTITY%20Voice%201.4%20(.dmg)-2f6feb?style=for-the-badge&logo=apple)](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest)
+![Tests](https://img.shields.io/badge/tests-141%20cases-brightgreen?style=for-the-badge)
+<!-- 131 run without Apple Intelligence; the 10 model cases need it -->
 
 ![Platform](https://img.shields.io/badge/macOS-26%2B-black?logo=apple)
 ![Chip](https://img.shields.io/badge/Apple%20silicon-arm64-lightgrey)
@@ -20,7 +22,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/hud-dark.png">
-  <img src="docs/hud-light.png" width="760" alt="The Vox popup running two commands from one sentence">
+  <img src="docs/hud-light.png" width="760" alt="The ENTITY Voice popup running two commands from one sentence">
 </picture>
 
 *Say **"Hey Vox, open YouTube and play a random LTT video"**. The popup shows what it heard,
@@ -30,7 +32,7 @@ what it's doing, and each action as it runs.*
 
 ---
 
-Say **"Hey Vox"** or hold **⌥Space** and talk. Commands start **while you're still speaking**, and Vox goes back
+Say **"Hey Vox"** (or **"Hey Entity"**) or hold **⌥Space** and talk. Commands start **while you're still speaking**, and ENTITY Voice goes back
 to sleep after each one. Speech recognition and the language model run on-device, so your voice never leaves the Mac.
 Only lookups you ask for go to the web: a question's text (to DuckDuckGo, to ground the answer; can be turned off
 in Settings → General → Privacy), weather, exchange rates and song searches.
@@ -39,19 +41,20 @@ in Settings → General → Privacy), weather, exchange rates and song searches.
 
 | | |
 |---|---|
-| **Vox 1.3 for macOS** | [`Vox-1.3.dmg`](../../releases/latest) from the Releases page ([what's new](CHANGELOG.md)) |
+| **ENTITY Voice 1.4 for macOS** | [`ENTITY-Voice-1.4.dmg`](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest) from the Releases page ([what's new](CHANGELOG.md)) |
 | **Requires** | macOS 26 or later on Apple silicon (built and used daily on macOS 27, MacBook Air) |
-| **Not available for** | Windows or Linux. Vox is built on macOS-only frameworks: Speech, AppleScript, Accessibility and Apple's on-device Foundation model |
+| **Not available for** | Windows or Linux. ENTITY Voice is built on macOS-only frameworks: Speech, AppleScript, Accessibility and Apple's on-device Foundation model |
 
-1. Open the DMG and drag **Vox** to **Applications**.
+1. Open the DMG and drag **ENTITY Voice** to **Applications**. Updating from Vox 1.3? Quit Vox and delete `/Applications/Vox.app` (`./build.sh` does this for you).
 2. The app is ad-hoc signed, not notarized, so the first time **right-click → Open** (or *System Settings → Privacy & Security → Open Anyway*).
-3. Allow **Microphone**, **Speech Recognition** and **Accessibility** when asked, and allow Vox to control each app it drives (Spotify, Safari, Messages …).
-   Updating from an earlier Vox keeps these permissions: every build is signed with the same identity.
+3. Allow **Microphone**, **Speech Recognition** and **Accessibility** when asked, and allow ENTITY Voice to control each app it drives (Spotify, Safari, Messages …).
+   Updating from Vox (1.3 and earlier) keeps these permissions and your settings: the bundle identifier is still
+   `local.vox.assistant` and every build is signed with the same identity, so macOS sees the same app under its new name.
 
 ## See it think
 
-Vox parses speech **word by word**, so the first command fires before you finish the sentence. This is real output from the
-simulator that the test suite uses (`Vox --simulate`):
+ENTITY Voice parses speech **word by word**, so the first command fires before you finish the sentence. This is real output from the
+simulator that the test suite uses (`Vox --simulate`; the command-line binary keeps its short name):
 
 ```text
 $ Vox --simulate "open safari and youtube and play a random LTT video"
@@ -81,7 +84,7 @@ flowchart LR
     M["🎙️ Mic<br/>(Mac mic, even with BT headphones)"] --> G{"Volume gate<br/>adaptive noise floor"}
     G -- speech --> R["On-device speech<br/>recognizer (Neural Engine)"]
     G -- silence --> Z(["sleep · ~3 ms CPU/s"])
-    R --> W{"Wake word<br/>'Hey Vox' / ⌥Space"}
+    R --> W{"Wake word<br/>'Hey Vox' · 'Hey Entity' · ⌥Space"}
     W --> P["Streaming parser<br/>word by word"]
     P -- understood --> E["Executor<br/>AppleScript · Shortcuts · system APIs"]
     P -- not understood --> B["On-device LLM<br/>rewrites into commands"]
@@ -117,24 +120,24 @@ Anything the rules don't understand is rewritten by the on-device model into the
   never presses ⌘Q on the app in front. "Yes" never presses keys; "send it" sends.
 - **Never hang.** AppleScript runs off the main thread with a hard deadline, keychain reads, contact searches and
   helper tools too, and no single command can hold up the ones after it for more than two minutes. If macOS hasn't
-  allowed Vox to control an app (or can't ask, on the lock screen), Vox says how to fix it instead of freezing.
+  allowed ENTITY Voice to control an app (or can't ask, on the lock screen), it says how to fix it instead of freezing.
 - **Don't lend out permissions.** Developer modes that use the mic, keystrokes or other apps (`--exec`,
   `--listen-test`, `VOX_LOG` …) are compiled only into `./build.sh --dev` builds, so no other program can borrow
-  Vox's Microphone or Accessibility access by launching it with arguments.
+  ENTITY Voice's Microphone or Accessibility access by launching it with arguments.
 - **Recover by itself.** If the mic or recognizer stops (headphones connect, sleep, an error), hands-free
   restarts, backing off if it keeps failing.
-- **Use the right mic.** With Bluetooth headphones as the input, Vox listens with the Mac's mic: a headset mic
+- **Use the right mic.** With Bluetooth headphones as the input, ENTITY Voice listens with the Mac's mic: a headset mic
   switches the headphones into call mode (muffled music, first words cut off). Settings can turn this off.
 - Every command and every fixed bug gets a test: `Tests/commands.txt` (use `--` for a pause mid-sentence),
   `Tests/wake.txt`, `Tests/brain.txt`, `Tests/songs.txt`, plus helper checks in `Vox --self-test`.
   `./test.sh` must pass before installing.
 
 ## Power (MacBook Air, measured with powermetrics)
-- **Waiting for "Hey Vox":** Vox ~3 ms of CPU per second, plus ~0.1 core in coreaudiod, which is the Mac mic's own
+- **Waiting for "Hey Vox":** ENTITY Voice 0.3–0.8% CPU (~3–8 ms per second), plus ~0.1 core in coreaudiod, which is the Mac mic's own
   processing and the same for any app that listens. In total, tens of milliwatts. A volume gate (two loud 100 ms
   buffers in a row, adaptive noise floor) feeds the recognizer only while someone speaks, and 0.8 s of silence
   afterwards lets it finish the phrase and stop. ⌥Space only (hands-free off): 0.
-- **During a command:** Vox peaks around 13 ms/s of CPU. The popup's orb is drawn by Core Animation (about 1% CPU
+- **During a command:** it peaks around 13 ms/s of CPU. The popup's orb is drawn by Core Animation (about 1% CPU
   while shown, down from ~5%). Recognition is a few tens of mW on the Neural Engine.
 - **The language model is the only big burst** (about 1 s at 5–6 W on the Neural Engine). It runs only for phrasing
   the rules don't understand, questions, and song titles Spotify can't match as heard, never on wake.
@@ -143,32 +146,32 @@ Anything the rules don't understand is rewritten by the on-device model into the
 ## Proof: the test suite
 
 Every command and every fixed bug gets a test, and `./test.sh` must pass before `build.sh` installs anything.
-The 1.3 release has **134** cases. The two on-device-model suites need Apple Intelligence; on a Mac without it
-they are skipped (and reported as skipped), and the other 124 must pass:
+The 1.4 release has **141** cases. The two on-device-model suites need Apple Intelligence; on a Mac without it
+they are skipped (and reported as skipped), and the other 131 must pass:
 
 | Suite | File | Cases | What it checks |
 |---|---|---:|---|
-| Commands | `Tests/commands.txt` | 90 | phrase fed word by word (like live speech) → exact actions, in order |
-| Wake word | `Tests/wake.txt` | 19 | strong / weak / no wake for near-miss phrases |
+| Commands | `Tests/commands.txt` | 92 | phrase fed word by word (like live speech) → exact actions, in order |
+| Wake word | `Tests/wake.txt` | 24 | strong / weak / no wake for near-miss phrases |
 | On-device model | `Tests/brain.txt` | 4 | rewrites of phrasing the rules don't know |
 | Song titles | `Tests/songs.txt` | 6 | mis-heard titles corrected to what was meant |
 | Helpers | `Vox --self-test` | 15 | spoken email addresses, YouTube titles, screenshot names, maths, song matching |
 
 ```text
 $ ./test.sh                      # with Apple Intelligence on
-134/134 passed
+141/141 passed
 $ ./test.sh                      # without it
 On-device model unavailable: modelNotReady: skipping the model and song-title cases.
-124/124 passed, 10 skipped (no on-device model)
+131/131 passed, 10 skipped (no on-device model)
 ```
 
 ## Build from source
 
 ```bash
 xcode-select --install          # Swift 6 toolchain
-./test.sh                       # 134 regression tests
-./build.sh                      # tests, builds, signs and installs to /Applications
-./build.sh --dmg                # same, plus dist/Vox.dmg
+./test.sh                       # 141 regression tests
+./build.sh                      # tests, builds, signs and installs /Applications/ENTITY Voice.app
+./build.sh --dmg                # same, plus dist/ENTITY-Voice-<version>.dmg
 ./build.sh --no-install --out ~/Desktop   # build and sign only; nothing is quit or replaced
 ./build.sh --dev                # also compile the developer modes below (never ship this build)
 ```
@@ -177,7 +180,7 @@ xcode-select --install          # Swift 6 toolchain
 
 - Ad-hoc signed: other Macs need right-click → Open the first time. Public distribution needs an Apple Developer ID and notarization.
 - The signature's designated requirement is the bundle identifier alone (that is what keeps permissions across
-  rebuilds without a Developer ID). macOS would therefore also grant Vox's permissions to another ad-hoc app that
+  rebuilds without a Developer ID). macOS would therefore also grant ENTITY Voice's permissions to another ad-hoc app that
   claims the identifier `local.vox.assistant`. A Developer ID signature removes this.
 
 ## Developer test modes
@@ -187,15 +190,15 @@ xcode-select --install          # Swift 6 toolchain
     .build/release/Vox --self-test                                      # helper checks
     .build/release/Vox --model-status                                   # is the on-device model ready?
     .build/release/Vox --render-hud /tmp                                # popup design → PNG
-    open -n /Applications/Vox.app --args --permissions /tmp/p.log       # which apps Vox may control
-    open -n /Applications/Vox.app --args --hud-test 20                  # live popup, to measure drawing cost
+    open -n "/Applications/ENTITY Voice.app" --args --permissions /tmp/p.log   # which apps it may control
+    open -n "/Applications/ENTITY Voice.app" --args --hud-test 20                  # live popup, to measure drawing cost
 
-Only in a `./build.sh --dev` build (they use Vox's mic, Accessibility and Automation permissions):
+Only in a `./build.sh --dev` build (they use the app's mic, Accessibility and Automation permissions):
 
-    open -n /Applications/Vox.app --args --exec "<command>" /tmp/x.log  # REALLY executes, logs outcomes
-    open -n /Applications/Vox.app --args --listen-test 8 /tmp/l.log [--continuous]   # mic → transcript, gate stats
-    open -n /Applications/Vox.app --args --lifecycle-test /tmp/c.log   # start/stop the listener 30 times
-    open --env VOX_LOG=/tmp/vox.log /Applications/Vox.app               # trace wakes, commands and outcomes
+    open -n "/Applications/ENTITY Voice.app" --args --exec "<command>" /tmp/x.log  # REALLY executes, logs outcomes
+    open -n "/Applications/ENTITY Voice.app" --args --listen-test 8 /tmp/l.log [--continuous]   # mic → transcript, gate stats
+    open -n "/Applications/ENTITY Voice.app" --args --lifecycle-test /tmp/c.log   # start/stop the listener 30 times
+    open --env VOX_LOG=/tmp/vox.log "/Applications/ENTITY Voice.app"              # trace wakes, commands and outcomes
 
 ---
 

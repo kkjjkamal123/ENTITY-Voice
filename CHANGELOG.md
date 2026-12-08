@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4 (build 140) · 2026-12-08
+
+**Vox is now ENTITY Voice.** It installs as `/Applications/ENTITY Voice.app` (`./build.sh` quits and removes the old
+`Vox.app`), and the DMG is `ENTITY-Voice-1.4.dmg`. The bundle identifier stays `local.vox.assistant`, so your
+Microphone, Speech Recognition, Accessibility and Automation permissions, settings, timers and Spotify connection
+carry over. "Hey Vox" still wakes it; "Hey Entity" works too. A login item set up by 1.3 is moved to the new app,
+and screenshots are now named "ENTITY Voice Screenshot …".
+
+### Fixed
+- **Hands-free and ⌥Space could crash the app as soon as the mic opened.** The audio callback inherited the main
+  actor's isolation, and Swift's runtime check stopped the app the first time audio arrived off the main thread.
+- **"Next song" on Spotify could stay paused or replay the same song.** At the end of an album, playlist or a
+  single Spotify stops on a paused track. ENTITY Voice now checks that a *different* song is really playing: it
+  starts the paused one, or goes on with more songs by the same artist, and says so if there's nothing to play.
+- Sending a WhatsApp message or an email after "yes" pressed Return (or ⇧⌘D) in whatever app was in front, even
+  if it wasn't WhatsApp or Mail. It now brings the app back to the front first, and doesn't send if it can't.
+- "Skip to the next song" is understood.
+
 ## 1.3 (build 130) · 2026-11-06
 
 Updating keeps your Microphone, Speech Recognition, Accessibility and Automation permissions: the app is
