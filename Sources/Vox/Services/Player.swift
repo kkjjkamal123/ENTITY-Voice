@@ -91,8 +91,12 @@ enum Player {
             if !running(id) {
                 guard await launch(id, app: app) else { return "\(app) isn't installed." }
             }
-            if target == .spotify, cmd == .next { await Spotify.next() } else { await Script.run("tell application \"\(app)\" to \(cmd.verb)") }
-            if cmd != .pause {
+            if target == .spotify, cmd == .next {
+                guard await Spotify.next() else { return "Spotify has nothing to play next. Tell me what to play." }
+            } else {
+                await Script.run("tell application \"\(app)\" to \(cmd.verb)")
+            }
+            if cmd != .pause, !(target == .spotify && cmd == .next) {
                 // Starting playback can take a moment, longer right after launch.
                 var ok = false
                 var nudged = false

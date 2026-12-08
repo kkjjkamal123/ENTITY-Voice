@@ -14,16 +14,27 @@ enum Spotify {
     nonisolated static var isInstalled: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil }
 
     private static var token: (value: String, expires: Date)?
-    /// Artist of the song Vox last started, so "next" can continue with more of their songs.
-    private static var artist: String?
 
-    /// "Next track" on a single has nothing to skip to; continue with the artist's songs instead.
-    static func next() async {
-        let before = await run("tell application \"Spotify\" to return id of current track")
+    /// Skips and makes sure a different song is really playing. At the end of an album, playlist or a single
+    /// Spotify stops on a paused track (the album's first, or the same one): start it, or play more by the artist.
+    static func next() async -> Bool {
+        let idScript = "tell application \"Spotify\" to return id of current track"
+        let before = await run(idScript) ?? ""
+        let artist = await run("tell application \"Spotify\" to return artist of current track")?
+            .components(separatedBy: ",")[0].trimmingCharacters(in: .whitespaces) ?? ""
         await run("tell application \"Spotify\" to next track")
-        try? await Task.sleep(for: .milliseconds(700))
-        guard let artist, await run("tell application \"Spotify\" to return id of current track") == before else { return }
-        await run("tell application \"Spotify\" to play track \"\(artist)\"")
+        var nudged = false
+        for n in 1...10 {
+            try? await Task.sleep(for: .milliseconds(200))
+            let id = await run(idScript) ?? ""
+            if id != before, !id.isEmpty {
+                if await run("tell application \"Spotify\" to return player state as text") == "playing" { return true }
+                if n >= 2, !nudged { nudged = true; await run("tell application \"Spotify\" to play") }
+            } else if n >= 5 { break }      // ~1 s on the same song: nothing comes after it
+        }
+        guard !artist.isEmpty else { return false }
+        let more = await search(artist).filter { !$0.hasPrefix(before + "|") && $0 != before }
+        return await play(candidates: more, query: artist) != nil
     }
 
     /// Returns what was played, or nil if nothing playable was found.
@@ -74,7 +85,6 @@ enum Spotify {
     private static func playAndVerify(_ candidate: String, query: String, patience: Double) async -> String? {
         let parts = candidate.components(separatedBy: "|"), uri = parts[0]
         let context = parts.count > 1 && !parts[1].isEmpty ? " in context \"\(parts[1])\"" : ""
-        artist = parts.count > 2 && !parts[2].isEmpty ? parts[2] : nil
         let before = await run("tell application \"Spotify\" to return id of current track") ?? ""
         guard await run("tell application \"Spotify\" to play track \"\(uri)\"\(context)") != nil else { return nil }
         let start = Date()

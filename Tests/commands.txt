@@ -94,3 +94,5 @@ summarize this -- page|Summarize page
 quit all -- apps|Quit all apps|[to on-device model] "apps"
 open youtube and play random -- ltt video|Open Youtube|Play random ltt video on YouTube
 watch the latest -- mkbhd video|Play the latest mkbhd video on YouTube
+# 1.4: next song at the end of an album or a single starts a different song (verified live in Spotify).
+skip to the next song|Next track

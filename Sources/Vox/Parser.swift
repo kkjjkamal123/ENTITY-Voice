@@ -101,7 +101,8 @@ enum Parser {
         add(["pause", "pause music", "pause the music", "stop music", "stop the music", "pause video", "pause the video", "stop the song",
              "pause the song", "pause song", "stop playing", "stop playback", "pause it", "stop", "stop it"], .player(.pause))
         add(["next", "next track", "next song", "skip", "skip song", "skip track", "play the next song", "play next song", "skip this song",
-             "skip this", "change the song", "change song", "next video", "next one", "play the next one"], .player(.next))
+             "skip this", "change the song", "change song", "next video", "next one", "play the next one", "skip to the next song",
+             "skip to next song"], .player(.next))
         add(["previous track", "previous song", "last song", "play the previous song", "play previous song", "go back a song",
              "play the last song", "play that again"], .player(.previous))
         add(["take screenshot", "screenshot", "take a screenshot", "capture screen"],
