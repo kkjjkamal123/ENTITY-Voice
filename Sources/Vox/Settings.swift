@@ -119,8 +119,8 @@ final class Permissions {
         }
         var why: String {
             switch self {
-            case .microphone: return "Hear your voice. Required."
-            case .accessibility: return "Type, press keys and control windows. Required."
+            case .microphone: return "Hear your voice."
+            case .accessibility: return "Type, press keys and control windows."
             case .automation: return "Control apps like Spotify, Notes and System Events."
             case .calendars: return "Read your schedule and add events."
             case .reminders: return "Create reminders."

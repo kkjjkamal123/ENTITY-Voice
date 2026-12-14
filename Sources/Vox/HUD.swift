@@ -77,9 +77,12 @@ final class HUD {
         if case .asking = outcome { hideWork?.cancel() } else if !model.listening { hide() }
     }
 
-    func note(_ s: String) {
-        model.chips.append(Chip(text: s, symbol: "questionmark.bubble", icon: nil, failed: true))
+    func note(_ s: String, symbol: String = "questionmark.bubble") {
+        model.chips.append(Chip(text: s, symbol: symbol, icon: nil, failed: true))
     }
+
+    /// ENTITY Voice is talking: the orb breathes with the reply instead of following the mic.
+    func speaking(_ on: Bool) { model.speaking = on }
 
     /// Whether the mic is taking a command right now (the HUD stays up while it is).
     func setListening(_ on: Bool) { model.listening = on }
@@ -155,6 +158,7 @@ final class HUDModel {
     var answer: String?
     var hint: String?
     var listening = false
+    var speaking = false
     var chips: [Chip] = []
     var level: CGFloat = 0
 }
@@ -163,12 +167,13 @@ struct HUDView: View {
     let model: HUDModel
     /// Static rendering for design checks (the offscreen renderer can't draw glass or animations).
     var preview = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack {
             if model.visible {
                 card
-                    .transition(.asymmetric(
+                    .transition(reduceMotion ? .opacity : .asymmetric(
                         insertion: .scale(scale: 0.6, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -18)),
                         removal: .scale(scale: 0.85, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -10))))
             }
@@ -183,10 +188,13 @@ struct HUDView: View {
             HStack(alignment: .center, spacing: 14) {
                 Group {
                     if preview { Orb(level: model.level, phase: model.phase, still: true) }
-                    else if model.phase == .done { Orb(level: 0, phase: .done) }
-                    else { LiveOrb(level: model.level, thinking: model.phase == .thinking).transition(.scale.combined(with: .opacity)) }
+                    else if model.speaking { LiveOrb(level: 0, mode: .speaking).transition(.scale.combined(with: .opacity)) }
+                    else if model.phase == .done { Orb(level: 0, phase: .done, failed: model.chips.last?.failed == true) }
+                    else { LiveOrb(level: model.level, mode: model.phase == .thinking ? .thinking : .listening).transition(.scale.combined(with: .opacity)) }
                 }
                     .frame(width: 42, height: 42)
+                    .animation(.spring(response: 0.4, dampingFraction: 0.75), value: model.speaking)
+                    .accessibilityLabel(model.speaking ? "Speaking" : model.phase == .thinking ? "Thinking" : model.phase == .done ? "Done" : "Listening")
                 transcript
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -248,8 +256,9 @@ private struct Glass<S: Shape>: ViewModifier {
     let preview: Bool
     let shape: S
     var tint: Color? = nil
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     func body(content: Content) -> some View {
-        if preview {
+        if preview || reduceTransparency {
             content.background(shape.fill(.background.secondary)).overlay(shape.stroke(.white.opacity(0.25)))
         } else {
             content.glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: shape)
@@ -280,6 +289,8 @@ private struct Orb: View {
     let level: CGFloat
     let phase: HUDModel.Phase
     var still = false
+    /// Done, but the last step didn't work: a warning instead of a check.
+    var failed = false
 
     private static let colors: [Color] = [
         Color(red: 0.25, green: 0.85, blue: 1.0), Color(red: 0.35, green: 0.35, blue: 1.0), Color(red: 0.78, green: 0.3, blue: 1.0),
@@ -289,9 +300,9 @@ private struct Orb: View {
     var body: some View {
         ZStack {
             if phase == .done {
-                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(.white, LinearGradient(colors: [.green, .mint], startPoint: .top, endPoint: .bottom))
+                    .foregroundStyle(.white, LinearGradient(colors: failed ? [.orange, .red] : [.green, .mint], startPoint: .top, endPoint: .bottom))
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
                     .symbolEffect(.bounce, value: phase == .done)
             } else {
@@ -326,15 +337,16 @@ private struct Orb: View {
 /// Only the voice level changes from here, at the mic's 10 updates a second.
 private struct LiveOrb: NSViewRepresentable {
     let level: CGFloat
-    let thinking: Bool
+    let mode: OrbLayerView.Mode
 
     func makeNSView(context: Context) -> OrbLayerView { OrbLayerView() }
-    func updateNSView(_ v: OrbLayerView, context: Context) { v.update(level: level, thinking: thinking) }
+    func updateNSView(_ v: OrbLayerView, context: Context) { v.update(level: level, mode: mode) }
 }
 
 final class OrbLayerView: NSView {
+    enum Mode { case listening, thinking, speaking }
     private let outer = CAGradientLayer(), inner = CAGradientLayer(), core = CAGradientLayer()
-    private var thinking: Bool?
+    private var mode: Mode?
 
     private static let colors: [CGColor] = [
         NSColor(red: 0.25, green: 0.85, blue: 1.0, alpha: 1), NSColor(red: 0.35, green: 0.35, blue: 1.0, alpha: 1),
@@ -386,17 +398,33 @@ final class OrbLayerView: NSView {
         CATransaction.commit()
     }
 
-    func update(level: CGFloat, thinking: Bool) {
-        if self.thinking != thinking {
-            self.thinking = thinking
-            // Same speeds as before: 80°/s and -130°/s, 2.4x faster while thinking.
-            let k = thinking ? 2.4 : 1
+    func update(level: CGFloat, mode: Mode) {
+        if self.mode != mode {
+            self.mode = mode
+            // Reduce Motion: a still orb that only swells with the voice.
+            let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            // 80°/s and -130°/s while listening, 2.4x faster while thinking, slower and breathing while speaking.
+            let k = mode == .thinking ? 2.4 : mode == .speaking ? 0.6 : 1
             for (l, degreesPerSecond) in [(outer, 80.0), (inner, -130.0)] {
+                l.removeAnimation(forKey: "spin")
+                guard !still else { continue }
                 let spin = CABasicAnimation(keyPath: "transform.rotation.z")
                 spin.byValue = degreesPerSecond > 0 ? Double.pi * 2 : -Double.pi * 2
                 spin.duration = 360 / abs(degreesPerSecond) / k
                 spin.repeatCount = .infinity
                 l.add(spin, forKey: "spin")
+            }
+            for (l, from, to, duration) in [(core, 0.6, 1.3, 0.42), (outer, 0.8, 1.02, 0.84)] {
+                l.removeAnimation(forKey: "breathe")
+                guard mode == .speaking, !still else { continue }
+                let breathe = CABasicAnimation(keyPath: "transform.scale")
+                breathe.fromValue = from
+                breathe.toValue = to
+                breathe.duration = duration
+                breathe.autoreverses = true
+                breathe.repeatCount = .infinity
+                breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                l.add(breathe, forKey: "breathe")
             }
         }
         CATransaction.begin()

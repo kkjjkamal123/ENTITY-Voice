@@ -1,4 +1,6 @@
 import Foundation
+import Network
+import os
 
 /// A few search-result snippets for grounding spoken answers, so facts come from the web rather than
 /// the small on-device model's memory. Best effort: a slow or failed lookup just returns nothing.
@@ -22,6 +24,20 @@ enum WebSearch {
             out = out.replacingOccurrences(of: e, with: c)
         }
         return out
+    }
+
+    /// Whether the Mac has a working network path right now. Asked only when a command needs the web, so a
+    /// missing connection gets a clear answer instead of "couldn't find …".
+    static func online() async -> Bool {
+        await withCheckedContinuation { cont in
+            let monitor = NWPathMonitor(), once = OSAllocatedUnfairLock(initialState: false)
+            monitor.pathUpdateHandler = { path in
+                guard once.withLock({ let first = !$0; $0 = true; return first }) else { return }
+                monitor.cancel()
+                cont.resume(returning: path.status == .satisfied)
+            }
+            monitor.start(queue: .global(qos: .userInitiated))
+        }
     }
 
     /// Rough location from the network (city level), used for weather when Location isn't allowed.

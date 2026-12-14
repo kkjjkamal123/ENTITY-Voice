@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import SwiftUI
 import ApplicationServices
 
 // `Vox --simulate "open safari and youtube"` feeds the text word by word, the way live recognition does,
@@ -22,6 +23,19 @@ if let i = args.firstIndex(of: "--hud-test"), i + 1 < args.count, let secs = Dou
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     MainActor.assumeIsolated {
+        // `--backdrop`: a plain backdrop under the popup, so screenshots show the glass without other windows.
+        if args.contains("--backdrop"), let screen = NSScreen.main {
+            let f = NSRect(x: screen.frame.midX - 420, y: screen.visibleFrame.maxY - 300, width: 840, height: 300)
+            let w = NSWindow(contentRect: f, styleMask: .borderless, backing: .buffered, defer: false)
+            w.level = NSWindow.Level(NSWindow.Level.statusBar.rawValue - 1)
+            w.contentView = NSHostingView(rootView: ZStack {
+                LinearGradient(colors: [Color(red: 0.10, green: 0.12, blue: 0.22), Color(red: 0.30, green: 0.18, blue: 0.40)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle().fill(Color(red: 0.2, green: 0.6, blue: 1)).frame(width: 260).blur(radius: 60).offset(x: -250, y: -40)
+                Circle().fill(Color(red: 1, green: 0.4, blue: 0.5)).frame(width: 220).blur(radius: 60).offset(x: 260, y: 60)
+            })
+            w.orderFrontRegardless()
+        }
         let hud = HUD()
         hud.show()
         hud.setListening(true)
@@ -29,6 +43,15 @@ if let i = args.firstIndex(of: "--hud-test"), i + 1 < args.count, let secs = Dou
         let t0 = Date()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
             MainActor.assumeIsolated { hud.level(Float(0.3 + 0.3 * sin(Date().timeIntervalSince(t0) * 6))) }
+        }
+        // `--answer`: halfway through, finish the command and speak a reply (for screenshots of every state).
+        if args.contains("--answer") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + secs / 2) {
+                hud.setListening(false)
+                hud.speaking(true)
+                hud.did(.openURL(URL(string: "https://youtube.com")!, label: "YouTube", browser: nil), .done)
+                hud.did(.play("random LTT video", service: .youtube), .info("Playing “Building the Rarest PC”."))
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + secs) { exit(0) }
     }
@@ -60,6 +83,11 @@ if args.contains("--self-test") {
         check("same song", Spotify.sameSong("Kesariya — Pritam, Arijit Singh", "kesariya by arijit") ? "yes" : "no", "yes")
         check("different song", Spotify.sameSong("Tum Hi Ho — Arijit Singh", "kesariya") ? "yes" : "no", "no")
         check("unasked service dropped", Brain.keepService("play arijit on youtube", said: "put on some arijit"), "play arijit")
+        check("mark rows even", Set(EntityMark.rows.map(\.count)).count == 1 ? "ok" : "ragged", "ok")
+        let eCells = EntityMark.rows.enumerated().map { y, row in
+            row.enumerated().filter { $0.element == "#" && EntityMark.insideCapsule(x: $0.offset, y: y) }.count
+        }.reduce(0, +)
+        check("mark E core is the ENTITY E (136 cells)", "\(eCells)", "136")
         print("\(total - failed)/\(total) passed")
         exit(failed == 0 ? 0 : 1)
     }
@@ -154,8 +182,9 @@ if let i = args.firstIndex(of: "--listen-test"), i + 2 < args.count, let secs = 
         Task { @MainActor in
             do {
                 try await l.prepare(contextNames: Parser.vocabulary + AppIndex.shared.contextualNames)
+                let t1 = Date()
                 try await l.start(continuous: args.contains("--continuous"))
-                lines.append(String(format: "%5.2fs  listening", Date().timeIntervalSince(t0)))
+                lines.append(String(format: "%5.2fs  listening (start took %.0f ms)", Date().timeIntervalSince(t0), Date().timeIntervalSince(t1) * 1000))
                 lines.append(l.diagnostics)
                 if let d = AudioDevices.defaultInput() { lines.append("io buffer after start: \(AudioDevices.bufferFrames(d)) frames") }
                 flush()

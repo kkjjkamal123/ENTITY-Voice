@@ -8,7 +8,10 @@ import SwiftUI
 final class SettingsWindow {
     static let shared = SettingsWindow()
     private var window: NSWindow?
+    private var closeObserver: NSObjectProtocol?
     var speak: (String) -> Void = { _ in }
+    /// Starts a command, as ⌥Space does (the "Try It" button at the end of setup).
+    var talk: () -> Void = {}
 
     enum Tab: String, CaseIterable, Identifiable {
         case welcome, general, voice, permissions, commands, about
@@ -44,24 +47,37 @@ final class SettingsWindow {
             w.isReleasedWhenClosed = false
             w.center()
             window = w
-            // Drop the page when closed: the hidden Permissions page would otherwise keep checking every 2 seconds.
-            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-                MainActor.assumeIsolated { w.contentView = nil }
+            // Drop the whole window when closed: a closed window kept its SwiftUI page alive, and the Permissions
+            // page then went on checking (and redrawing) every 2 seconds.
+            closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.window?.contentView = nil
+                    self.window = nil
+                    self.closeObserver.map(NotificationCenter.default.removeObserver)
+                    self.closeObserver = nil
+                }
             }
         }
-        window?.contentView = NSHostingView(rootView: SettingsView(initial: tab, speak: speak))
+        window?.contentView = NSHostingView(rootView: SettingsView(initial: tab, speak: speak, tryIt: { [weak self] in
+            self?.window?.close()
+            self?.talk()
+        }))
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
 }
 
 private struct SettingsView: View {
-    @State var selection: SettingsWindow.Tab
+    @State private var selection: SettingsWindow.Tab
     let speak: (String) -> Void
+    let tryIt: () -> Void
 
-    init(initial: SettingsWindow.Tab, speak: @escaping (String) -> Void) {
+    /// `initial` only seeds the page; the window rebuilds this view each time it is shown.
+    init(initial: SettingsWindow.Tab, speak: @escaping (String) -> Void, tryIt: @escaping () -> Void) {
         _selection = State(initialValue: initial)
         self.speak = speak
+        self.tryIt = tryIt
     }
 
     var body: some View {
@@ -77,7 +93,7 @@ private struct SettingsView: View {
                     case .welcome: WelcomePane(next: { selection = .permissions })
                     case .general: GeneralPane()
                     case .voice: VoicePane(speak: speak)
-                    case .permissions: PermissionsPane()
+                    case .permissions: PermissionsPane(tryIt: tryIt)
                     case .commands: CommandsPane()
                     case .about: AboutPane()
                     }
@@ -96,7 +112,7 @@ private struct WelcomePane: View {
     let next: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            MarkTile(size: 96)
             Text("Meet ENTITY Voice").font(.system(size: 34, weight: .bold, design: .rounded))
             Text("A voice assistant that runs on your Mac. Speech is recognized on-device, commands start while you're still talking, and it barely touches your battery.")
                 .font(.title3).foregroundStyle(.secondary)
@@ -196,18 +212,36 @@ private struct VoicePane: View {
 }
 
 private struct PermissionsPane: View {
+    let tryIt: () -> Void
     @State private var perms = Permissions.shared
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    private var ready: Bool { perms.states[.microphone] == .granted && perms.states[.accessibility] == .granted }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Permissions").font(.largeTitle.bold())
             Text("ENTITY Voice needs the first two to work. The rest unlock more commands. Your voice never leaves your Mac; only web lookups you ask for go out (questions, weather, songs, exchange rates).")
                 .foregroundStyle(.secondary)
+            if ready {
+                HStack(spacing: 14) {
+                    Image(systemName: "checkmark.seal.fill").font(.title).foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("You're all set").font(.headline)
+                        Text("Hold ⌥ Space and say “What time is it?”").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Try It", action: tryIt).buttonStyle(.glassProminent).controlSize(.large)
+                }
+                .padding(14)
+                .glassEffect(.regular.tint(.green.opacity(0.12)), in: .rect(cornerRadius: 16))
+                .transition(.scale(scale: 0.95).combined(with: .opacity))
+            }
             ForEach(Permissions.Kind.allCases) { kind in
                 row(kind)
             }
         }
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: ready)
         .task { await perms.refresh() }
         .onReceive(timer) { _ in Task { await perms.refresh() } }
     }
@@ -275,16 +309,55 @@ private struct CommandsPane: View {
 }
 
 private struct AboutPane: View {
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        return "Version \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
+        VStack(spacing: 14) {
+            MarkTile(size: 128)
             Text("ENTITY Voice").font(.system(size: 30, weight: .bold, design: .rounded))
-            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
-                .foregroundStyle(.secondary)
-            Text("On-device speech recognition (Apple SpeechAnalyzer) and language model (Apple Intelligence). Your voice never leaves this Mac; questions you ask can be looked up on DuckDuckGo (Settings → General → Privacy).")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
+            Text(version).foregroundStyle(.secondary).textSelection(.enabled)
+            Text("On-device voice control for your Mac. Speech recognition (Apple SpeechAnalyzer) and the language model (Apple Intelligence) run on this Mac, so your voice stays here. Questions can be looked up on DuckDuckGo (Settings → General → Privacy).")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 440)
+            HStack(spacing: 10) {
+                Link(destination: URL(string: "https://github.com/kkjjkamal123/ENTITY-Voice")!) {
+                    Label("Website", systemImage: "globe")
+                }
+                Link(destination: URL(string: "https://github.com/kkjjkamal123/ENTITY-Voice/blob/main/CHANGELOG.md")!) {
+                    Label("What's New", systemImage: "sparkles")
+                }
+            }
+            .buttonStyle(.glass)
+            Text("© 2026 ENTITY").font(.caption).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 30)
+    }
+}
+
+/// The ENTITY Voice mark on its black tile, as in the app icon. It settles in with a spring when shown.
+struct MarkTile: View {
+    let size: CGFloat
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+            .fill(LinearGradient(colors: [Color(white: 0.13), Color(white: 0.02)], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                EntityMarkShape()
+                    .fill(.white)
+                    .padding(size * 0.2)
+                    .shadow(color: .white.opacity(0.35), radius: size * 0.03)
+            }
+            .overlay(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous).strokeBorder(.white.opacity(0.14)))
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.25), radius: size * 0.08, y: size * 0.04)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.85)
+            .opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) { shown = true } }
+            .accessibilityLabel("ENTITY Voice")
     }
 }

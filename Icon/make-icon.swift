@@ -1,72 +1,61 @@
-// Draws the Vox app icon and writes Icon/AppIcon.icns.  Run: swift Icon/make-icon.swift
+// Draws the ENTITY Voice app icon and writes Icon/AppIcon.icns.  Run: swift Icon/make-icon.swift
 import AppKit
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
+/// The mark's grid, read from the app's source so the icon and the in-app mark never drift apart.
+let markRows: [String] = {
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Sources/Vox/EntityMark.swift")
+    let text = try! String(contentsOf: src, encoding: .utf8)
+    return text.matches(of: #/"([.\#+]+)",/#).map { String($0.1) }
+}()
+
 func draw(_ ctx: CGContext, _ s: CGFloat) {
     let u = s / 1024
     let space = CGColorSpace(name: CGColorSpace.displayP3)!
-    func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(colorSpace: space, components: [r, g, b, a])! }
+    func c(_ w: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(colorSpace: space, components: [w, w, w, a])! }
 
     // macOS icon grid: 824pt body, continuous-corner squircle.
     let body = CGRect(x: 100 * u, y: 100 * u, width: 824 * u, height: 824 * u)
     let shape = CGPath(roundedRect: body, cornerWidth: 186 * u, cornerHeight: 186 * u, transform: nil)
 
-    // Drop shadow
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12 * u), blur: 28 * u, color: c(0, 0, 0, 0.35))
-    ctx.addPath(shape); ctx.setFillColor(c(0.07, 0.07, 0.16)); ctx.fillPath()
+    ctx.setShadow(offset: CGSize(width: 0, height: -12 * u), blur: 28 * u, color: c(0, 0.4))
+    ctx.addPath(shape); ctx.setFillColor(c(0)); ctx.fillPath()
     ctx.restoreGState()
 
     ctx.saveGState()
     ctx.addPath(shape); ctx.clip()
-
-    // Deep night background
-    let bg = CGGradient(colorsSpace: space, colors: [c(0.13, 0.12, 0.33), c(0.04, 0.04, 0.12)] as CFArray, locations: [0, 1])!
+    // ENTITY black, lit softly from above.
+    let bg = CGGradient(colorsSpace: space, colors: [c(0.13), c(0.02)] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(bg, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
+    let halo = CGGradient(colorsSpace: space, colors: [c(1, 0.10), c(1, 0)] as CFArray, locations: [0, 1])!
+    ctx.drawRadialGradient(halo, startCenter: CGPoint(x: 512 * u, y: 540 * u), startRadius: 0,
+                           endCenter: CGPoint(x: 512 * u, y: 540 * u), endRadius: 360 * u, options: [])
 
-    // Aurora orb: soft colored lights blended additively
-    let center = CGPoint(x: 512 * u, y: 500 * u)
-    let lights: [(CGFloat, CGFloat, CGFloat, CGColor)] = [
-        (-110, 90, 330, c(0.20, 0.85, 1.00, 0.95)),   // cyan
-        (120, 110, 320, c(0.78, 0.30, 1.00, 0.95)),   // violet
-        (120, -110, 290, c(1.00, 0.33, 0.66, 0.90)),  // pink
-        (-100, -120, 240, c(1.00, 0.55, 0.35, 0.45)), // warm accent
-        (0, 0, 260, c(0.35, 0.40, 1.00, 0.95)),       // blue core
-    ]
-    ctx.setBlendMode(.screen)
-    for (dx, dy, r, col) in lights {
-        let p = CGPoint(x: center.x + dx * u, y: center.y + dy * u)
-        let g = CGGradient(colorsSpace: space, colors: [col, col.copy(alpha: 0)!] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(g, startCenter: p, startRadius: 0, endCenter: p, endRadius: r * u, options: [])
+    // The pixel mark, white, on whole pixels where the size allows.
+    let cols = CGFloat(markRows[0].count), rowsN = CGFloat(markRows.count)
+    var cell = 560 * u / rowsN
+    if cell >= 2 { cell = cell.rounded(.down) }
+    let x0 = (512 * u - cols * cell / 2).rounded(), y0 = (512 * u + rowsN * cell / 2).rounded()
+    ctx.setShadow(offset: .zero, blur: 24 * u, color: c(1, 0.35))
+    ctx.setFillColor(c(1))
+    for (y, row) in markRows.enumerated() {
+        for (x, ch) in row.enumerated() where ch == "#" {
+            ctx.addRect(CGRect(x: x0 + CGFloat(x) * cell, y: y0 - CGFloat(y + 1) * cell, width: cell, height: cell))
+        }
     }
-    // White-hot center
-    let core = CGGradient(colorsSpace: space, colors: [c(1, 1, 1, 0.55), c(1, 1, 1, 0)] as CFArray, locations: [0, 1])!
-    ctx.drawRadialGradient(core, startCenter: center, startRadius: 0, endCenter: center, endRadius: 190 * u, options: [])
-    ctx.setBlendMode(.normal)
+    ctx.fillPath()
+    ctx.setShadow(offset: .zero, blur: 0, color: nil)
 
-    // Waveform bars
-    let heights: [CGFloat] = [150, 290, 420, 290, 150]
-    let w: CGFloat = 58, gap: CGFloat = 40
-    let total = CGFloat(heights.count) * w + CGFloat(heights.count - 1) * gap
-    ctx.saveGState()
-    ctx.setShadow(offset: .zero, blur: 30 * u, color: c(1, 1, 1, 0.65))
-    for (i, h) in heights.enumerated() {
-        let x = (512 - total / 2 + CGFloat(i) * (w + gap)) * u
-        let r = CGRect(x: x, y: center.y - h / 2 * u, width: w * u, height: h * u)
-        ctx.addPath(CGPath(roundedRect: r, cornerWidth: w / 2 * u, cornerHeight: w / 2 * u, transform: nil))
-    }
-    ctx.setFillColor(c(1, 1, 1, 0.97)); ctx.fillPath()
-    ctx.restoreGState()
-
-    // Glass: top sheen and a thin bright rim
-    let sheen = CGGradient(colorsSpace: space, colors: [c(1, 1, 1, 0.22), c(1, 1, 1, 0)] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(sheen, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.midY + 60 * u), options: [])
+    // Glass: top sheen.
+    let sheen = CGGradient(colorsSpace: space, colors: [c(1, 0.10), c(1, 0)] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(sheen, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.midY + 120 * u), options: [])
     ctx.restoreGState()
 
     ctx.addPath(shape)
-    ctx.setStrokeColor(c(1, 1, 1, 0.18)); ctx.setLineWidth(3 * u); ctx.strokePath()
+    ctx.setStrokeColor(c(1, 0.16)); ctx.setLineWidth(3 * u); ctx.strokePath()
 }
 
 let dir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Icon")

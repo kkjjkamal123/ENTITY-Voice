@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.5 (build 150) · 2026-12-15
+
+**A new look with its own ENTITY mark.** ENTITY Voice now has its own mark: the ENTITY pixel "E" inside a pixel
+microphone. It is the app icon, the menu bar glyph and the picture on the Welcome and About pages. The menu bar
+glyph fills in while ENTITY Voice is taking a command, so you can see at a glance that it is listening.
+
+### New
+- **The popup speaks with you.** While ENTITY Voice reads a reply, the orb slows down and breathes with it; when a
+  step fails it ends on an orange warning instead of a green check.
+- **Recent commands** in the menu bar menu: the last eight things ENTITY Voice did, with their answers. They are
+  kept in memory only and are gone when the app quits.
+- **About ENTITY Voice** in the menu, with links to the website and this changelog.
+- **Setup ends with "You're all set".** Once Microphone and Accessibility are allowed, the Permissions page says
+  so and offers **Try It**, which closes the window and starts listening.
+- Opening ENTITY Voice again from Finder, Spotlight or Launchpad while it runs shows Settings.
+- **Clear answers offline.** Weather, exchange rates and songs on Spotify or YouTube say "You're offline" instead
+  of "I couldn't find …" when the Mac has no connection.
+- Pressing ⌥Space with Microphone access off shows that in the popup and opens Permissions; pressing it while
+  speech recognition is still getting ready (the first launch downloads the speech model) says so instead of beeping.
+- Reduce Motion: the orb stops spinning and breathing and the popup fades instead of dropping in. Reduce
+  Transparency: the popup and its chips use solid backgrounds instead of glass.
+
+### Fixed
+- **Settings kept working after you closed it.** A closed Settings window stayed in memory, and after a visit to
+  Permissions it went on checking permissions and redrawing every 2 seconds (about 6 wakeups a second, for good).
+  Closing the window now releases it: idle wakeups go back to zero and memory drops from 48 MB to 39 MB.
+- The Microphone and Accessibility rows no longer say "Required" twice.
+
+### Measured (MacBook Air, macOS 27)
+- Idle in the menu bar: 0.0% CPU and 14 MB, the same as 1.4; after opening and closing Settings: 0 wakeups
+  (1.4: ~6 a second after the Permissions page).
+- ⌥Space to listening: ~150 ms to open the mic and recognizer, as in 1.4.
+
 ## 1.4 (build 140) · 2026-12-08
 
 **Vox is now ENTITY Voice.** It installs as `/Applications/ENTITY Voice.app` (`./build.sh` quits and removes the old

@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var restartWork: DispatchWorkItem?
     private var restartAttempts = 0
     private var handsFreeSince: Date?
+    /// The last few commands for the menu's Recent list. Kept in memory only, never written to disk.
+    private var recent: [(when: Date, text: String, symbol: String, failed: Bool)] = []
 
     private var shouldRunHandsFree: Bool { settings.handsFree && ready && !screenAsleep }
 
@@ -74,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         prepareSpeech()
     }
 
+    /// Opening the app again (Finder, Spotlight, Launchpad) while it runs in the menu bar shows Settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { SettingsWindow.shared.show(.general) }
+        return true
+    }
+
     /// Sets up the recognizer (the first time, that downloads the on-device speech model). If it fails, say so
     /// once, then retry quietly every minute, so a Mac that was offline at first launch recovers by itself.
     private func prepareSpeech(attempt: Int = 0) {
@@ -105,11 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             syncHandsFree()
         }
         SettingsWindow.shared.speak = { [weak self] in self?.executor.speak($0) }
+        SettingsWindow.shared.talk = { [weak self] in self?.talk() }
 
         executor.onDone = { [weak self] action, outcome in
             guard let self else { return }
             trace("did \(action) → \(outcome)")
             hud.did(action, outcome)
+            remember(action, outcome)
             // One command, then back to sleep: a short pause ends the session unless you're dictating
             // or Vox is waiting for a yes/no.
             if case .asking = outcome { return }
@@ -120,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         executor.onPrompt = { [weak self] _ in self?.listenForAnswer() }
         executor.onStopListening = { [weak self] in self?.endCommand() }
-        executor.onSpeaking = { [weak self] in self?.listener.muted = $0 }
+        executor.onSpeaking = { [weak self] in self?.listener.muted = $0; self?.hud.speaking($0) }
 
         Schedule.shared.onFire = { [weak self] alarm in
             guard let self else { return }
@@ -374,7 +384,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     private func startSession(chime: Bool = true) {
-        guard ready else { NSSound.beep(); return }
+        if [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) {
+            flash("Microphone access is off. Allow it in Permissions.", symbol: "mic.slash.fill")
+            SettingsWindow.shared.show(.permissions)
+            return
+        }
+        guard ready else { flash("Getting speech recognition ready. One moment…", symbol: "hourglass"); return }
         executor.stopSpeaking()
         stream.reset()
         hud.show()
@@ -387,12 +402,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 hud.hide()
             } catch {
                 NSLog("Vox: start failed: \(error)")
-                hud.note("Microphone unavailable. Check ENTITY Voice Settings → Permissions.")
+                hud.note("No microphone is available. Connect one or check Sound settings.", symbol: "mic.slash.fill")
                 hud.setListening(false)
                 hud.hide(after: 3)
             }
             refreshIcon()
         }
+    }
+
+    /// A short-lived popup for a problem that stops listening before it starts.
+    private func flash(_ text: String, symbol: String) {
+        hud.show()
+        hud.note(text, symbol: symbol)
+        hud.hide(after: 3)
+    }
+
+    private func remember(_ action: Action, _ outcome: Executor.Outcome) {
+        switch action {
+        case .type, .backspace, .beginDictation, .stopListening, .confirm: return
+        default: break
+        }
+        var text = action.description, failed = false
+        switch outcome {
+        case .failed(let t): text += " · " + t; failed = true
+        case .info(let t): text += " · " + t
+        case .done, .asking: break
+        }
+        recent.insert((Date(), text, failed ? "exclamationmark.triangle" : action.symbol, failed), at: 0)
+        if recent.count > 8 { recent.removeLast() }
     }
 
     // MARK: Menu
@@ -437,7 +474,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
 
+        if !recent.isEmpty {
+            menu.addItem(.separator())
+            let h = menu.addItem(withTitle: "Recent", action: nil, keyEquivalent: "")
+            h.isEnabled = false
+            for r in recent {
+                let title = r.text.count > 60 ? r.text.prefix(59) + "…" : r.text
+                let it = menu.addItem(withTitle: String(title), action: nil, keyEquivalent: "")
+                it.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: r.failed ? "Failed" : nil)
+                it.toolTip = r.text + "\n" + r.when.formatted(date: .omitted, time: .shortened)
+                it.isEnabled = false
+            }
+        }
+
         menu.addItem(.separator())
+        menu.addItem(item("About ENTITY Voice", #selector(openAbout)))
         menu.addItem(item("Settings…", #selector(openSettings), ","))
         menu.addItem(item("What Can I Say?", #selector(openCommands)))
         menu.addItem(item(!Spotify.Credentials.saved ? "Connect Spotify…" : "Spotify Connected ✓", #selector(connectSpotify)))
@@ -461,6 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc private func openSettings() { SettingsWindow.shared.show(.general) }
     @objc private func openCommands() { SettingsWindow.shared.show(.commands) }
     @objc private func openPermissions() { SettingsWindow.shared.show(.permissions) }
+    @objc private func openAbout() { SettingsWindow.shared.show(.about) }
     @objc private func cancelAlarm(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? UUID { Schedule.shared.cancel(id) }
     }
@@ -518,12 +570,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
+    private static let markIdle = EntityMark.menuBarImage(active: false)
+    private static let markActive = EntityMark.menuBarImage(active: true)
+
+    /// The ENTITY Voice mark; its capsule fills in while ENTITY Voice is taking a command.
     private func refreshIcon() {
-        let symbol: String
-        if awake || (listener.running && !listener.continuous) { symbol = "waveform.circle.fill" }
-        else if listener.running { symbol = "ear" }             // waiting for "Hey Vox"
-        else { symbol = "waveform.circle" }
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "ENTITY Voice")
+        let active = awake || (listener.running && !listener.continuous)
+        statusItem.button?.image = active ? Self.markActive : Self.markIdle
+        statusItem.button?.toolTip = active ? "ENTITY Voice · Listening" : listener.running ? "ENTITY Voice · Waiting for “Hey Vox”" : "ENTITY Voice · Hold ⌥Space to talk"
     }
 
     private func alert(_ title: String, _ text: String) {

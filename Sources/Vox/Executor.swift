@@ -111,6 +111,8 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Actions
 
+    private static let offline = Outcome.failed("You're offline. Connect to the internet and ask again.")
+
     private func perform(_ action: Action) async -> Outcome {
         let opened = justOpened
         justOpened = nil
@@ -166,6 +168,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         case .play(let query, let service):
             let s = service ?? settings.effectiveMusicService
             trace("play \(query) on \(s)")
+            if s != .appleMusic, !(await WebSearch.online()) { return Self.offline }
             if s != .youtube, let blocked = await mayControl(s == .appleMusic ? [.music] : [.spotify]) { return blocked }
             return await play(query, on: s)
 
@@ -261,10 +264,11 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             return ok ? .info("Noted.") : .failed("I couldn't create the note. Allow ENTITY Voice to control Notes in System Settings.")
 
         case .weather(let place, let day, let rain):
+            guard await WebSearch.online() else { return Self.offline }
             return .info(await Weather.report(place: place, dayOffset: day, askingRain: rain))
 
         case .convert(let c):
-            if c.isCurrency { return .info(await Calc.convertCurrency(c)) }
+            if c.isCurrency { return await WebSearch.online() ? .info(await Calc.convertCurrency(c)) : Self.offline }
             return Calc.convertUnits(c).map { .info($0) } ?? .failed("I can't convert those units.")
 
         case .say(let s):
