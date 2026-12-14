@@ -27,6 +27,8 @@ glyph fills in while ENTITY Voice is taking a command, so you can see at a glanc
   Permissions it went on checking permissions and redrawing every 2 seconds (about 6 wakeups a second, for good).
   Closing the window now releases it: idle wakeups go back to zero and memory drops from 48 MB to 39 MB.
 - The Microphone and Accessibility rows no longer say "Required" twice.
+- `Vox --model-status` says "available" only when the on-device model really answers, so `./test.sh` skips the
+  model cases (and says why) when the model reports ready but its safety check fails.
 
 ### Measured (MacBook Air, macOS 27)
 - Idle in the menu bar: 0.0% CPU and 14 MB, the same as 1.4; after opening and closing Settings: 0 wakeups

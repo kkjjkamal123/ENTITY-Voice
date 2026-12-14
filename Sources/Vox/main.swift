@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import SwiftUI
 import ApplicationServices
+import FoundationModels
 
 // `Vox --simulate "open safari and youtube"` feeds the text word by word, the way live recognition does,
 // and prints each action at the moment it would fire. Nothing is executed. With `--wake`, the text must
@@ -148,9 +149,17 @@ if let i = args.firstIndex(of: "--brain"), i + 1 < args.count {
 }
 
 // `Vox --model-status`: whether the on-device language model can run (test.sh skips model cases otherwise).
+// "available" only if the model really answers: it can report ready while its safety check fails.
 if args.contains("--model-status") {
-    MainActor.assumeIsolated { print(Brain.status) }
-    exit(0)
+    Task { @MainActor in
+        var status = Brain.status
+        if status == "available" {
+            do { _ = try await LanguageModelSession().respond(to: "Say OK.") } catch { status = "unavailable: \(error.localizedDescription)" }
+        }
+        print(status)
+        exit(0)
+    }
+    RunLoop.main.run()
 }
 
 // Developer modes that drive the microphone, keystrokes or other apps exist only in `./build.sh --dev` builds.
