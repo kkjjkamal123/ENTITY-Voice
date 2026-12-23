@@ -59,6 +59,15 @@ enum Action: CustomStringConvertible {
     enum Info { case time, date, battery }
     enum TextSource { case selection, page, clipboard }
 
+    /// Carries text the user is dictating (a message, an email body, a note), so what follows is part of it, not a command.
+    var composes: Bool {
+        switch self {
+        case .message, .makeNote: return true
+        case .email(_, _, let body): return body != nil
+        default: return false
+        }
+    }
+
     /// SF Symbol for the HUD chip.
     var symbol: String {
         switch self {

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.5.1 (build 151) · 2026-12-23
+
+**Your words stay in your message.** Everything you say after "message Rahul saying …" is the message.
+
+### Fixed
+- **Messages, email bodies and notes keep their full text.** A comma, a full stop or an "and" used to end the text, and
+  the rest ran as a command: "message Rahul saying lock the door and restart my Mac" asked to restart the Mac, and
+  "… dinner is ready and yes" answered the "Send it?" question by itself. Now all of it is the text, ENTITY Voice waits
+  until you finish, and only a "yes" to the question sends it. A message can also end in a word like "to" ("what are you up to").
+- **Yes/no questions are always read out, with time to answer.** When a question came up after listening had ended,
+  opening the mic for the answer cut the question off. The time to answer now starts when the question has been read,
+  so a long message can be confirmed too.
+- **Listening always ends by itself.** With hands-free on, tapping ⌥Space and then saying nothing kept the popup and the
+  recognizer running until the next sound. Silence now ends it after a few seconds, and an unanswered question too.
+- **Timers understand full lengths of time:** "1 hour 30 minutes", "an hour and a half", "2 and a half minutes", "1.5 hours"
+  and "twenty five minutes" set exactly that (the first two used to set one hour). An impossibly long timer no longer
+  quits the app.
+- **"Remind me in 10 minutes to call mom"** creates that reminder; it used to come out empty. Commas in reminders and
+  events stay in them ("remind me to buy milk, eggs and bread").
+- **"Turn on dark mode" and "light mode" set that mode** instead of switching to the other one when it was already on.
+  "Toggle dark mode" still switches.
+
 ## 1.5 (build 150) · 2026-12-15
 
 **A new look with its own ENTITY mark.** ENTITY Voice now has its own mark: the ENTITY pixel "E" inside a pixel

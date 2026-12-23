@@ -130,7 +130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         executor.onPrompt = { [weak self] _ in self?.listenForAnswer() }
         executor.onStopListening = { [weak self] in self?.endCommand() }
-        executor.onSpeaking = { [weak self] in self?.listener.muted = $0; self?.hud.speaking($0) }
+        executor.onSpeaking = { [weak self] speaking in
+            guard let self else { return }
+            if !speaking, executor.awaitingAnswer { listener.grace(9) }      // time to answer, counted from the end of the question
+            listener.muted = speaking
+            hud.speaking(speaking)
+        }
 
         Schedule.shared.onFire = { [weak self] alarm in
             guard let self else { return }
@@ -192,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         stream.update(final: f, volatile: v)
         // The command has begun: the thinking time after "Hey Vox" is over, so a pause now ends it.
         if awake || !listener.continuous, !(f + v).isEmpty { listener.grace(0) }
-        if stream.holding { listener.setTimeout(1.2) }
+        if stream.holding { listener.setTimeout(stream.isDictating ? 2 : 1.2) }      // room to think mid-message
 
         // If the recognizer's guess stays the same for a moment, act on it now rather than waiting for it
         // to commit the words.

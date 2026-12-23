@@ -14,7 +14,7 @@ struct CommandPlan {
         'whatsapp <person> saying <text>', 'email <person> about <subject> saying <text>', 'summarize this', 'translate this to <language>', \
         'make this more <style>', 'fix grammar', 'run shortcut <name>', 'turn on wifi', 'turn off wifi', 'new tab', 'close tab', 'go back', \
         'scroll down', 'scroll up', 'maximize', 'tile left', 'tile right', 'pause', 'resume', 'next track', 'previous track', 'volume up', 'volume down', 'mute', \
-        'take screenshot', 'lock screen', 'toggle dark mode', 'empty trash', 'quit all apps', 'restart', 'shut down', "what's playing", \
+        'take screenshot', 'lock screen', 'turn on dark mode', 'turn off dark mode', 'empty trash', 'quit all apps', 'restart', 'shut down', "what's playing", \
         'what time is it', 'battery', 'how much storage', 'ask <question>'. \
         Use 'ask' for questions that need an answer rather than an action. Empty if nothing fits.
         """)

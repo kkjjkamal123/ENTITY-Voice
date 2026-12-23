@@ -19,6 +19,7 @@ final class CommandStream {
     private var lastSite: String?
     private var pendingKey = ""
     private var dictating = false
+    private var composing = false
     private var typed = ""
 
     private static let stopPhrases: [[String]] = [
@@ -31,11 +32,12 @@ final class CommandStream {
 
     func reset() {
         lastFinal = ""; lastVolatile = ""
-        consumed = 0; lastVerb = nil; lastSite = nil; pendingKey = ""; dictating = false; typed = ""; ran = 0
+        consumed = 0; lastVerb = nil; lastSite = nil; pendingKey = ""; dictating = false; composing = false; typed = ""; ran = 0
     }
 
     private var lastFinal = "", lastVolatile = ""
-    var isDictating: Bool { dictating }
+    /// Typing into an app, or speaking the text of a message, an email or a note.
+    var isDictating: Bool { dictating || composing }
     /// Waiting only to see whether a short command ("stop", "next", "quit") goes on; if the user has stopped
     /// talking, the session can end (and run it) sooner.
     private(set) var holding = false
@@ -62,7 +64,7 @@ final class CommandStream {
     private func tokens(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
 
     private func process(final: String, volatile: String, ended: Bool) {
-        holding = false
+        holding = false; composing = false
         let finalWords = tokens(final)
         let words = finalWords + tokens(volatile)
         let finalCount = finalWords.count
@@ -108,12 +110,25 @@ final class CommandStream {
                 continue
             }
 
+            // The text of a message, an email or a note is not commands: "hi, how are you" is one message, and
+            // "… and restart my Mac" inside one must never run. It goes on until the user has finished.
+            let rest = words[consumed...]
+            let said = rest.dropLast(rest.reversed().prefix { Parser.danglers.contains(Parser.normalize($0)) }.count)
+            let ahead = Parser.parse(Array(said), lastVerb: lastVerb, site: lastSite)?.actions.first
+            composing = ahead?.composes ?? false
+            if composing, !ended { pendingKey = ""; holding = true; return }
+            // "remind me to buy milk, eggs and bread": a comma in a reminder or an event is part of it, unless a command follows.
+            var listing = false
+            if case .reminder = ahead { listing = true } else if case .addEvent = ahead { listing = true }
+
             // Find where this clause ends.
             var end = words.count
             var boundary = false
             var i = consumed + 1
-            while i < words.count {
-                if let last = words[i - 1].last, ".,;!?".contains(last) { end = i; boundary = true; break }
+            while !composing, i < words.count {
+                if let last = words[i - 1].last, ".,;!?".contains(last), !(last == "," && listing && !Parser.startsCommand(norm[i])) {
+                    end = i; boundary = true; break
+                }
                 if Parser.connectors.contains(norm[i]) {
                     var j = i + 1
                     while j < words.count, Parser.connectors.contains(norm[j]), !startsFixed(norm, at: j) { j += 1 }
@@ -124,7 +139,7 @@ final class CommandStream {
             let clause = Array(words[consumed..<end])
             let settled = boundary || end <= finalCount || ended
 
-            if let p = Parser.parse(clause, lastVerb: lastVerb, site: lastSite) {
+            if let p = Parser.parse(clause, lastVerb: lastVerb, site: lastSite, complete: composing) {
                 // "quit…", "close this…", "play…", "lock…": the start of a longer command, said with a pause.
                 // Running it now would press ⌘Q on the front app or resume the old song. Wait until the user
                 // goes on or the request is over, even if the recognizer already finalized the word.
@@ -180,6 +195,7 @@ final class CommandStream {
 
     private func run(_ p: Parsed) {
         ran += 1
+        composing = false
         p.actions.forEach(emit)
         lastVerb = p.verb
         if let site = p.site { lastSite = site }

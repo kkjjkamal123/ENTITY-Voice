@@ -27,18 +27,23 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     private var browser: AppIndex.App?          // the browser most recently opened by voice
     private var justOpened: String?             // bundle id opened by the previous action
     private var lastYouTubeHome: Date?          // when "open youtube" last opened the homepage
-    private var pending: (prompt: String, run: () async -> Outcome, expires: Date)?
-    private let speech = AVSpeechSynthesizer()
+    var pending: (prompt: String, run: () async -> Outcome, expires: Date)?
+    /// A question is waiting for a "yes" or "no".
+    var awaitingAnswer: Bool { pending.map { $0.expires > Date() } ?? false }
+    private let speech: AVSpeechSynthesizer
     /// The utterance being spoken; only its own finish unmutes the mic.
     private var speaking: AVSpeechUtterance?
+    /// The utterance that asks the pending question.
+    private var question: AVSpeechUtterance?
 
     nonisolated static let browserIDs: Set<String> = ["com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser",
         "org.mozilla.firefox", "com.brave.Browser", "com.microsoft.edgemac", "com.kagi.kagimacOS", "app.zen-browser.zen"]
     /// Apps where dictating right after launch should start a fresh document.
     private static let newDocApps: Set<String> = ["com.apple.Notes", "com.apple.TextEdit", "com.apple.iWork.Pages"]
 
-    init(brain: Brain) {
+    init(brain: Brain, speech: AVSpeechSynthesizer = AVSpeechSynthesizer()) {
         self.brain = brain
+        self.speech = speech
         super.init()
         speech.delegate = self
     }
@@ -83,7 +88,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Running a voice command")
     }
 
-    private func report(_ action: Action, _ outcome: Outcome) {
+    func report(_ action: Action, _ outcome: Outcome) {
         switch outcome {
         case .done:
             if settings.feedback == .everything, !Self.silent(action) { speak(action.description) }
@@ -93,8 +98,10 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             if settings.feedback != .quiet { speak(text) }
             if settings.soundEffects { NSSound(named: "Basso")?.play() }
         case .asking(let q):
-            speak(q)
+            // Open the mic first: that silences whatever Vox was saying, which must not be this question.
             onPrompt(q)
+            speak(q)
+            question = speaking
         }
         onDone(action, outcome)
     }
@@ -104,7 +111,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     /// Ask before doing something that can't be undone. The answer arrives as a `.confirm` action.
-    private func confirm(_ prompt: String, _ run: @escaping () async -> Outcome) -> Outcome {
+    func confirm(_ prompt: String, _ run: @escaping () async -> Outcome) -> Outcome {
         pending = (prompt, run, Date().addingTimeInterval(20))
         return .asking(prompt)
     }
@@ -546,9 +553,11 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     /// Unmute once the room has stopped echoing the last word, unless a newer utterance has started.
-    private func finished(_ u: ObjectIdentifier) {
+    func finished(_ u: ObjectIdentifier) {
         guard let current = speaking, ObjectIdentifier(current) == u else { return }
         speaking = nil
+        // The time to answer starts once the question has been read out: a long message can take longer than that to read.
+        if current === question { pending?.expires = Date().addingTimeInterval(20) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, speaking == nil else { return }
             onSpeaking(false)

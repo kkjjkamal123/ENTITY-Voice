@@ -98,3 +98,24 @@ watch the latest -- mkbhd video|Play the latest mkbhd video on YouTube
 open safari hey entity next song|Open Safari|Next track
 # 1.4: next song at the end of an album or a single starts a different song (verified live in Spotify).
 skip to the next song|Next track
+# 1.5.1: the text of a message, email or note is never run as commands, and it waits for you to finish.
+message rahul saying hi, how are you|Message rahul
+message rahul saying dinner is ready and yes|Message rahul
+message rahul saying lock the door and restart my mac|Message rahul
+whatsapp mom that I reached. Call me later.|WhatsApp mom
+message rahul saying I'm late -- and open the door|Message rahul
+message rahul saying what are you up to|Message rahul
+email rahul saying it's done, open the report|Email rahul
+make a note buy milk, eggs and bread|Note: buy milk, eggs and bread
+open safari and message rahul saying hi, how are you|Open Safari|Message rahul
+# 1.5.1: a comma in a reminder is part of it; a new command after one still runs.
+remind me to buy milk, eggs and bread|Reminder: buy milk eggs and bread
+remind me to call mom tomorrow at 9, open safari|Reminder: call mom tomorrow at 9|Open Safari
+remind me in 10 minutes to call mom|Reminder: call mom
+remind me in 10 minutes -- to call mom|Reminder: call mom
+remind me to call mom in 1 hour 30 minutes|Reminder: call mom
+# 1.5.1: dark and light mode set the mode instead of flipping it.
+turn on dark mode|Dark mode
+turn off dark mode|Light mode
+light mode|Light mode
+toggle dark mode|Toggle dark mode

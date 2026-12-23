@@ -8,9 +8,9 @@
 
 <sub>Formerly <b>Vox</b>. The wake word is still “Hey Vox”.</sub>
 
-[![Download](https://img.shields.io/badge/Download-ENTITY%20Voice%201.5%20(.dmg)-2f6feb?style=for-the-badge&logo=apple)](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest)
-![Tests](https://img.shields.io/badge/tests-143%20cases-brightgreen?style=for-the-badge)
-<!-- 133 run without Apple Intelligence; the 10 model cases need it -->
+[![Download](https://img.shields.io/badge/Download-ENTITY%20Voice%201.5.1%20(.dmg)-2f6feb?style=for-the-badge&logo=apple)](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest)
+![Tests](https://img.shields.io/badge/tests-182%20cases-brightgreen?style=for-the-badge)
+<!-- 172 run without Apple Intelligence; the 10 model cases need it -->
 
 ![Platform](https://img.shields.io/badge/macOS-26%2B-black?logo=apple)
 ![Chip](https://img.shields.io/badge/Apple%20silicon-arm64-lightgrey)
@@ -47,7 +47,7 @@ capsule fills in while ENTITY Voice is listening. The menu lists your recent com
 
 | | |
 |---|---|
-| **ENTITY Voice 1.5 for macOS** | [`ENTITY-Voice-1.5.dmg`](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest) from the Releases page ([what's new](CHANGELOG.md)) |
+| **ENTITY Voice 1.5.1 for macOS** | [`ENTITY-Voice-1.5.1.dmg`](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest) from the Releases page ([what's new](CHANGELOG.md)) |
 | **Requires** | macOS 26 or later on Apple silicon (built and used daily on macOS 27, MacBook Air) |
 | **Not available for** | Windows or Linux. ENTITY Voice is built on macOS-only frameworks: Speech, AppleScript, Accessibility and Apple's on-device Foundation model |
 
@@ -123,7 +123,8 @@ Anything the rules don't understand is rewritten by the on-device model into the
 - **Ask before anything irreversible**, such as sending a message or shutting down.
 - **Don't fire early.** Unfinished clauses ("play a …", "cancel the …") wait, and so does a short command that
   starts a different longer one ("quit…", "stop…", "send…", "play…") when you pause after it, so "quit… Spotify"
-  never presses ⌘Q on the app in front. "Yes" never presses keys; "send it" sends.
+  never presses ⌘Q on the app in front. "Yes" never presses keys; "send it" sends. What you say in a message, an email
+  or a note is its text, never a command, and it waits until you finish.
 - **Never hang.** AppleScript runs off the main thread with a hard deadline, keychain reads, contact searches and
   helper tools too, and no single command can hold up the ones after it for more than two minutes. If macOS hasn't
   allowed ENTITY Voice to control an app (or can't ask, on the lock screen), it says how to fix it instead of freezing.
@@ -153,30 +154,30 @@ Anything the rules don't understand is rewritten by the on-device model into the
 ## Proof: the test suite
 
 Every command and every fixed bug gets a test, and `./test.sh` must pass before `build.sh` installs anything.
-The 1.5 release has **143** cases. The two on-device-model suites need Apple Intelligence; on a Mac without it
-they are skipped (and reported as skipped), and the other 133 must pass:
+The 1.5.1 release has **182** cases. The two on-device-model suites need Apple Intelligence; on a Mac without it
+they are skipped (and reported as skipped), and the other 172 must pass:
 
 | Suite | File | Cases | What it checks |
 |---|---|---:|---|
-| Commands | `Tests/commands.txt` | 92 | phrase fed word by word (like live speech) → exact actions, in order |
+| Commands | `Tests/commands.txt` | 110 | phrase fed word by word (like live speech) → exact actions, in order |
 | Wake word | `Tests/wake.txt` | 24 | strong / weak / no wake for near-miss phrases |
 | On-device model | `Tests/brain.txt` | 4 | rewrites of phrasing the rules don't know |
 | Song titles | `Tests/songs.txt` | 6 | mis-heard titles corrected to what was meant |
-| Helpers | `Vox --self-test` | 17 | spoken email addresses, YouTube titles, screenshot names, maths, song matching, the ENTITY mark |
+| Helpers | `Vox --self-test` | 38 | message text, lengths of time, spoken yes/no questions, the end of listening, email addresses, YouTube titles, screenshot names, maths, song matching, the ENTITY mark |
 
 ```text
 $ ./test.sh                      # with Apple Intelligence on
-143/143 passed
+182/182 passed
 $ ./test.sh                      # without it
 On-device model unavailable: modelNotReady: skipping the model and song-title cases.
-133/133 passed, 10 skipped (no on-device model)
+172/172 passed, 10 skipped (no on-device model)
 ```
 
 ## Build from source
 
 ```bash
 xcode-select --install          # Swift 6 toolchain
-./test.sh                       # 143 regression tests
+./test.sh                       # 182 regression tests
 ./build.sh                      # tests, builds, signs and installs /Applications/ENTITY Voice.app
 ./build.sh --dmg                # same, plus dist/ENTITY-Voice-<version>.dmg
 ./build.sh --no-install --out ~/Desktop   # build and sign only; nothing is quit or replaced

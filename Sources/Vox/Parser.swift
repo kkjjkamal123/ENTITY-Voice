@@ -109,8 +109,11 @@ enum Parser {
             .shell("/usr/sbin/screencapture", ["-x", NSHomeDirectory() + "/Desktop/ENTITY Voice Screenshot.png"], label: "Screenshot"))
         add(["lock screen", "lock", "lock computer", "lock mac", "lock my mac"], .keys(cmd("q", [.cmd, .ctrl]), label: "Lock"))
         add(["sleep display", "turn off display", "turn off screen", "screen off"], .shell("/usr/bin/pmset", ["displaysleepnow"], label: "Display off"))
-        add(["dark mode", "toggle dark mode", "turn on dark mode", "enable dark mode", "light mode", "turn on light mode", "turn off dark mode", "disable dark mode"],
-            .appleScript("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", label: "Toggle dark mode"))
+        let setDark = "tell application \"System Events\" to tell appearance preferences to set dark mode to "
+        add(["dark mode", "turn on dark mode", "enable dark mode", "switch to dark mode"], .appleScript(setDark + "true", label: "Dark mode"))
+        add(["light mode", "turn on light mode", "enable light mode", "switch to light mode", "turn off dark mode", "disable dark mode"],
+            .appleScript(setDark + "false", label: "Light mode"))
+        add(["toggle dark mode"], .appleScript(setDark + "not dark mode", label: "Toggle dark mode"))
         add(["what time is it", "what's the time", "time", "tell me the time", "whats the time", "what is the time"], .speakInfo(.time))
         add(["battery", "battery level", "how much battery", "how much battery is left", "whats my battery", "what's my battery", "battery percentage"], .speakInfo(.battery))
         add(["turn on wifi", "wifi on", "enable wifi", "switch on wifi", "connect wifi"], .wifi(true))
@@ -219,7 +222,8 @@ enum Parser {
         return sites[w] != nil || AppIndex.shared.startsName(w)
     }
 
-    static func parse(_ input: [String], lastVerb: Verb?, site: String? = nil) -> Parsed? {
+    /// `complete`: nothing more is coming, so a last word like "to" ends the text ("… what are you up to").
+    static func parse(_ input: [String], lastVerb: Verb?, site: String? = nil, complete: Bool = false) -> Parsed? {
         let pairs = input.map { ($0, normalize($0)) }.filter { !$0.1.isEmpty }
         var w = pairs.map(\.1)
         let (lead, trail) = stripFillers(&w)
@@ -230,7 +234,7 @@ enum Parser {
         let noArticles = w.filter { !articles.contains($0) }.joined(separator: " ")
 
         // A clause ending in "a", "the", "to"… isn't finished ("play a …", "cancel the …"): wait for more.
-        if danglers.contains(w.last!) { return nil }
+        if !complete, danglers.contains(w.last!) { return nil }
         if let a = fixed[phrase] ?? fixed[noArticles] {
             // Don't jump on "what's on my calendar" when "… tomorrow" may follow.
             let longer = fixed.keys.contains { $0.hasPrefix(phrase + " ") }
@@ -264,8 +268,15 @@ enum Parser {
         if let rest = dropPrefix(w, anyOf: [["remind", "me", "to"], ["remind", "me"], ["add", "a", "reminder", "to"], ["add", "reminder"],
                                             ["create", "a", "reminder", "to"], ["set", "a", "reminder", "to"]]), !rest.isEmpty {
             var text = rest, secs: Int?
-            if let i = text.lastIndex(of: "in"), let d = duration(Array(text[(i + 1)...])) { secs = d; text = Array(text[..<i]) }
-            return Parsed(actions: [.reminder(text.joined(separator: " "), inSeconds: secs)], eager: false, verb: .other)
+            if rest[0] == "in", let to = rest.firstIndex(where: { ["to", "that", "about"].contains($0) }), to + 1 < rest.count,
+               let d = duration(Array(rest[1..<to])) {      // "remind me in 10 minutes to call mom"
+                secs = d; text = Array(rest[(to + 1)...])
+            } else if let i = text.lastIndex(of: "in"), i > 0, let d = duration(Array(text[(i + 1)...])) {
+                secs = d; text = Array(text[..<i])
+            }
+            // "remind me in 10 minutes…": what to remind about is still coming.
+            return Parsed(actions: [.reminder(text.joined(separator: " "), inSeconds: secs)], eager: false, verb: .other,
+                          prefixOfLonger: rest[0] == "in" && secs == nil)
         }
         if let rest = dropPrefix(w, anyOf: [["make", "a", "note", "that"], ["make", "a", "note"], ["take", "a", "note"], ["note", "that"],
                                             ["create", "a", "note"], ["new", "note", "saying"], ["add", "a", "note"], ["note", "down"], ["jot", "down"],
@@ -409,20 +420,30 @@ enum Parser {
         return .timer(secs, label: label)
     }
 
-    /// "5 minutes", "two hours", "30 seconds", "a minute", "half an hour"
+    /// "5 minutes", "half an hour", "1 hour 30 minutes", "an hour and a half", "twenty five minutes"; a bare "5" is minutes.
+    /// Nil when it isn't a length of time ("2 stores") or is longer than a year.
     static func duration(_ w: [String]) -> Int? {
-        let joined = w.joined(separator: " ")
-        if joined.hasPrefix("half an hour") { return 1800 }
-        var n: Int?, unit = 60
-        for word in w {
-            if n == nil { n = Int(word) ?? smallNumbers[word] ?? (["a", "an", "one"].contains(word) ? 1 : nil); continue }
-            if word.hasPrefix("sec") { unit = 1 } else if word.hasPrefix("min") { unit = 60 } else if word.hasPrefix("hour") || word == "hr" { unit = 3600 } else { continue }
-            break
+        let fractions = ["half": 0.5, "quarter": 0.25]
+        var total = 0.0, n: Double?, unit: Double?, other = false
+        words: for (i, word) in w.enumerated() {
+            if let v = Double(word) ?? smallNumbers[word] {
+                n = n.map { $0 >= 20 && v < 10 ? $0 + v : v } ?? v      // "twenty five"
+            } else if let f = fractions[word] {
+                if n == nil, let unit { total += unit * f } else { n = (n ?? 0) + f }      // "an hour and a half", "2 and a half minutes"
+            } else if word == "a" || word == "an" {
+                if n == nil, i + 1 < w.count, fractions[w[i + 1]] == nil { n = 1 }
+            } else if let u: Double = word.hasPrefix("sec") ? 1 : word.hasPrefix("min") ? 60 : word.hasPrefix("hour") || word.hasPrefix("hr") ? 3600 : nil {
+                if let v = n { total += v * u; unit = u; n = nil }
+            } else if word != "and" {
+                other = true
+                if unit != nil { break words }
+            }
         }
-        return n.map { $0 * unit }
+        if unit == nil || unit == 3600, !other, let n { total += n * 60 }      // "5", "1 hour 30"
+        return total >= 1 && total <= 366 * 86400 ? Int(total) : nil
     }
 
-    private static let smallNumbers: [String: Int] = ["two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    private static let smallNumbers: [String: Double] = ["one": 1, "couple": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
         "nine": 9, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "fifty": 50, "sixty": 60, "ninety": 90]
 
     private static func parseVolume(_ w: [String]) -> Int? {

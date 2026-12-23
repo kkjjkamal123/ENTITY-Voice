@@ -158,7 +158,10 @@ final class Listener: @unchecked Sendable {
     func setTimeout(_ seconds: Double?) { state.withLock { $0.timeout = seconds } }
 
     /// Don't report idle before this many seconds from now (e.g. right after "Hey Vox").
-    func grace(_ seconds: Double) { state.withLock { $0.graceUntil = CFAbsoluteTimeGetCurrent() + seconds } }
+    /// After that, silence ends the wait even if nothing was ever said, so the mic never keeps listening for good.
+    func grace(_ seconds: Double) {
+        state.withLock { $0.graceUntil = CFAbsoluteTimeGetCurrent() + seconds; if seconds > 0 { $0.idleFired = false } }
+    }
 
     @MainActor
     func start(continuous: Bool = false) async throws {
@@ -369,8 +372,16 @@ final class Listener: @unchecked Sendable {
 
     /// Runs on the audio thread at buffer rate, so timeouts need no timer of their own.
     private func checkSilence(_ gen: Int, continuous: Bool, silenceTimeout: Double) {
-        let now = CFAbsoluteTimeGetCurrent()
-        let quiet = state.withLock { s -> Bool in
+        guard isOver(at: CFAbsoluteTimeGetCurrent(), continuous: continuous, silenceTimeout: silenceTimeout) else { return }
+        Task { @MainActor in
+            guard self.generation == gen, self.running else { return }
+            if self.continuous { self.onIdle() } else { await self.stop() }
+        }
+    }
+
+    /// Whether the speaker has gone quiet for long enough. True once per stretch of speech or `grace`.
+    func isOver(at now: Double, continuous: Bool, silenceTimeout: Double) -> Bool {
+        state.withLock { s in
             guard !s.stopRequested, !s.idleFired, now > s.graceUntil else { return false }
             if now - s.lastText > (s.timeout ?? silenceTimeout) {
                 s.idleFired = true
@@ -378,11 +389,6 @@ final class Listener: @unchecked Sendable {
                 return true
             }
             return false
-        }
-        guard quiet else { return }
-        Task { @MainActor in
-            guard self.generation == gen, self.running else { return }
-            if self.continuous { self.onIdle() } else { await self.stop() }
         }
     }
 

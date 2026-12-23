@@ -89,6 +89,60 @@ if args.contains("--self-test") {
             row.enumerated().filter { $0.element == "#" && EntityMark.insideCapsule(x: $0.offset, y: y) }.count
         }.reduce(0, +)
         check("mark E core is the ENTITY E (136 cells)", "\(eCells)", "136")
+
+        // Lengths of time: a wrong one sets a wrong timer, and a huge one used to crash.
+        for (said, want) in [("10 minutes", 600), ("1 hour 30 minutes", 5400), ("an hour and a half", 5400), ("half an hour", 1800), ("2 and a half minutes", 150),
+                             ("1.5 hours", 5400), ("twenty five minutes", 1500), ("1 hour 30", 5400), ("5", 300), ("10 minutes to 5", 600)] {
+            check("duration: \(said)", Parser.duration(said.split(separator: " ").map(String.init)).map(String.init), String(want))
+        }
+        for said in ["99999999999999999 hours", "2 stores"] {
+            check("not a duration: \(said)", Parser.duration(said.split(separator: " ").map(String.init)).map(String.init), nil)
+        }
+
+        // The text of a message stays in it, even if the recognizer commits every word as it is heard.
+        @MainActor func actions(_ said: String) -> [Action] {
+            let stream = CommandStream()
+            var out: [Action] = []
+            stream.emit = { out.append($0) }
+            stream.onUnparsed = { out.append(.say("unparsed: " + $0)) }
+            var heard: [String] = []
+            for w in said.split(separator: " ") { heard.append(String(w)); stream.update(final: heard.joined(separator: " "), volatile: ""); stream.settle() }
+            stream.finish(final: said)
+            return out
+        }
+        for (said, want) in [("message rahul saying hi, I'm on my way. How are you?", "hi, I'm on my way. How are you"),
+                             ("message rahul saying lock the door and restart my mac", "lock the door and restart my mac"),
+                             ("message rahul saying what are you up to", "what are you up to")] {
+            let got = actions(said)
+            if got.count == 1, case .message(_, let body, _) = got[0] { check("message body", body, want) } else { check("message body", "\(got)", want) }
+        }
+        let reminder = Parser.parse("remind me in 10 minutes to call mom".split(separator: " ").map(String.init), lastVerb: nil)?.actions.first
+        if case .reminder(let what, let secs) = reminder { check("reminder, time first", "\(what) in \(secs ?? 0)", "call mom in 600") }
+        else { check("reminder, time first", "\(String(describing: reminder))", "call mom in 600") }
+
+        // A question is spoken, not cut off by the mic opening for the answer, and its time to answer starts when it has been read.
+        final class SilentSpeech: AVSpeechSynthesizer {
+            var current: AVSpeechUtterance?
+            override func speak(_ u: AVSpeechUtterance) { current = u }
+            override func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool { current = nil; return true }
+        }
+        let voice = SilentSpeech(), exec = Executor(brain: Brain(), speech: voice)
+        exec.onPrompt = { [unowned exec] _ in exec.stopSpeaking() }      // what opening the mic does in the app
+        exec.report(.emptyTrash, exec.confirm("Really?") { .done })
+        check("question is spoken", voice.current?.speechString, "Really?")
+        exec.pending?.expires = .distantPast                             // reading it took longer than the time to answer
+        if let u = voice.current { exec.finished(ObjectIdentifier(u)) }
+        check("time to answer starts after the question", "\(exec.awaitingAnswer)", "true")
+        exec.pending?.expires = .distantPast                             // nobody answered
+        exec.speak("Something else.")
+        if let u = voice.current { exec.finished(ObjectIdentifier(u)) }
+        check("later speech doesn't revive an old question", "\(exec.awaitingAnswer)", "false")
+
+        // ⌥Space (or a question) and then silence: the wait ends by itself, once, instead of keeping the mic open.
+        let listener = Listener(), now = CFAbsoluteTimeGetCurrent()      // never started: no microphone is opened
+        listener.grace(6)
+        check("still waiting for a command", "\(listener.isOver(at: now + 5, continuous: true, silenceTimeout: 2))", "false")
+        check("silence ends the wait", "\((0..<2).map { _ in listener.isOver(at: now + 7, continuous: true, silenceTimeout: 2) })", "[true, false]")
         print("\(total - failed)/\(total) passed")
         exit(failed == 0 ? 0 : 1)
     }
