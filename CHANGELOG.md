@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.6 (build 160) · 2026-12-28
+
+**A clearer popup and new Settings.** You can see at a glance what ENTITY Voice heard, what it is doing and what it answered.
+
+### New
+- **The popup shows each step as it runs.** Every action gets its own row with a spinner that turns into a check, a
+  warning or an offline sign, so names are shown in full. The answer is now the headline and what was heard steps back.
+  A yes/no question keeps its step: "yes" finishes it, "no" marks it cancelled.
+- **It keeps its size while you talk** and stays readable over any wallpaper. Long sentences are cut between words, long
+  answers get nine lines, and while a step is still running the popup stays a few seconds longer to show how it turns out.
+- **New Settings window** with Liquid Glass cards over the blurred desktop, a grouped sidebar and a live status pill
+  ("Waiting for “Hey Vox”") in the toolbar. Every setting says what it does in one line, and the window can be resized.
+- **What Can I Say?** is a searchable list in seven groups, and every example in it is checked by the test suite.
+- **Setup shows the next step.** Welcome has three steps with live status, and Permissions names the one thing to allow
+  next, with required and optional permissions in separate cards.
+- The menu has icons and sections, and Spotify can be connected from Settings → General too.
+
+### Fixed
+- **"Fix grammar" and "make this more formal" paste only where the text came from.** If you switch to another app, window
+  or place in the text while they work, nothing is pasted there: the new text waits on the clipboard and ENTITY Voice says so.
+- **Rewriting a very long selection keeps all of it.** Only the first 6,000 characters are rewritten at once, and a longer
+  selection used to be replaced by just those. ENTITY Voice now asks for a shorter part.
+- **A quick double ⌥Space with Bluetooth headphones just closes the popup.** It used to say "No microphone is available"
+  and then ignore ⌥Space for up to three seconds. A quick tap also stays a tap when the headset takes a moment to connect.
+- A finished timer no longer shows "Listening…" above its message, and neither does a missing microphone.
+
+### Measured (MacBook Air, macOS 27, popup and Settings only, microphone off)
+- Popup hidden and Settings closed: 0.02% CPU, as in 1.5.1. With Settings open: under 1%.
+
 ## 1.5.1 (build 151) · 2026-12-23
 
 **Your words stay in your message.** Everything you say after "message Rahul saying …" is the message.

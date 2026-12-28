@@ -8,9 +8,9 @@
 
 <sub>Formerly <b>Vox</b>. The wake word is still “Hey Vox”.</sub>
 
-[![Download](https://img.shields.io/badge/Download-ENTITY%20Voice%201.5.1%20(.dmg)-2f6feb?style=for-the-badge&logo=apple)](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest)
-![Tests](https://img.shields.io/badge/tests-182%20cases-brightgreen?style=for-the-badge)
-<!-- 172 run without Apple Intelligence; the 10 model cases need it -->
+[![Download](https://img.shields.io/badge/Download-ENTITY%20Voice%201.6%20(.dmg)-2f6feb?style=for-the-badge&logo=apple)](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest)
+![Tests](https://img.shields.io/badge/tests-199%20cases-brightgreen?style=for-the-badge)
+<!-- 189 run without Apple Intelligence; the 10 model cases need it -->
 
 ![Platform](https://img.shields.io/badge/macOS-26%2B-black?logo=apple)
 ![Chip](https://img.shields.io/badge/Apple%20silicon-arm64-lightgrey)
@@ -23,7 +23,7 @@
 <img src="docs/hud.png" width="760" alt="The Liquid Glass ENTITY Voice popup running two commands from one sentence">
 
 *Say **"Hey Vox, open YouTube and play a random LTT video"**. The Liquid Glass popup shows what it heard,
-what it's doing, each action as it runs, and breathes while it answers.*
+each action as it runs, and the answer, and it stays readable over any wallpaper.*
 
 </div>
 
@@ -42,12 +42,13 @@ in Settings → General → Privacy), weather, exchange rates and song searches.
 
 The ENTITY Voice mark is the ENTITY pixel "E" inside a pixel microphone. It lives in the menu bar too, and its
 capsule fills in while ENTITY Voice is listening. The menu lists your recent commands (kept in memory only).
+Settings has one page each for setup, permissions, listening, the voice, and a searchable list of what you can say.
 
 ## Download
 
 | | |
 |---|---|
-| **ENTITY Voice 1.5.1 for macOS** | [`ENTITY-Voice-1.5.1.dmg`](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest) from the Releases page ([what's new](CHANGELOG.md)) |
+| **ENTITY Voice 1.6 for macOS** | [`ENTITY-Voice-1.6.dmg`](https://github.com/kkjjkamal123/ENTITY-Voice/releases/latest) from the Releases page ([what's new](CHANGELOG.md)) |
 | **Requires** | macOS 26 or later on Apple silicon (built and used daily on macOS 27, MacBook Air) |
 | **Not available for** | Windows or Linux. ENTITY Voice is built on macOS-only frameworks: Speech, AppleScript, Accessibility and Apple's on-device Foundation model |
 
@@ -121,6 +122,8 @@ Anything the rules don't understand is rewritten by the on-device model into the
   or a browser tab), not to the media key, which opens Music when nothing is playing.
 - **The model never invents.** Song-title fixes must sound like what was heard; lone fragments aren't rewritten.
 - **Ask before anything irreversible**, such as sending a message or shutting down.
+- **Paste only where it belongs.** "Fix grammar" and "make this more formal" replace the text in the app, window and
+  place it came from. If you have moved on by then, the new text waits on the clipboard and ENTITY Voice says so.
 - **Don't fire early.** Unfinished clauses ("play a …", "cancel the …") wait, and so does a short command that
   starts a different longer one ("quit…", "stop…", "send…", "play…") when you pause after it, so "quit… Spotify"
   never presses ⌘Q on the app in front. "Yes" never presses keys; "send it" sends. What you say in a message, an email
@@ -154,8 +157,8 @@ Anything the rules don't understand is rewritten by the on-device model into the
 ## Proof: the test suite
 
 Every command and every fixed bug gets a test, and `./test.sh` must pass before `build.sh` installs anything.
-The 1.5.1 release has **182** cases. The two on-device-model suites need Apple Intelligence; on a Mac without it
-they are skipped (and reported as skipped), and the other 172 must pass:
+The 1.6 release has **199** cases. The two on-device-model suites need Apple Intelligence; on a Mac without it
+they are skipped (and reported as skipped), and the other 189 must pass:
 
 | Suite | File | Cases | What it checks |
 |---|---|---:|---|
@@ -163,21 +166,21 @@ they are skipped (and reported as skipped), and the other 172 must pass:
 | Wake word | `Tests/wake.txt` | 24 | strong / weak / no wake for near-miss phrases |
 | On-device model | `Tests/brain.txt` | 4 | rewrites of phrasing the rules don't know |
 | Song titles | `Tests/songs.txt` | 6 | mis-heard titles corrected to what was meant |
-| Helpers | `Vox --self-test` | 38 | message text, lengths of time, spoken yes/no questions, the end of listening, email addresses, YouTube titles, screenshot names, maths, song matching, the ENTITY mark |
+| Helpers | `Vox --self-test` | 55 | message text, lengths of time, spoken yes/no questions, the end of listening, a quick double ⌥Space, where rewritten text is pasted, the popup's steps, every example in "What Can I Say?", email addresses, YouTube titles, screenshot names, maths, song matching, the ENTITY mark |
 
 ```text
 $ ./test.sh                      # with Apple Intelligence on
-182/182 passed
+199/199 passed
 $ ./test.sh                      # without it
 On-device model unavailable: modelNotReady: skipping the model and song-title cases.
-172/172 passed, 10 skipped (no on-device model)
+189/189 passed, 10 skipped (no on-device model)
 ```
 
 ## Build from source
 
 ```bash
 xcode-select --install          # Swift 6 toolchain
-./test.sh                       # 182 regression tests
+./test.sh                       # 199 regression tests
 ./build.sh                      # tests, builds, signs and installs /Applications/ENTITY Voice.app
 ./build.sh --dmg                # same, plus dist/ENTITY-Voice-<version>.dmg
 ./build.sh --no-install --out ~/Desktop   # build and sign only; nothing is quit or replaced
@@ -197,12 +200,14 @@ xcode-select --install          # Swift 6 toolchain
     .build/release/Vox --song "chan marrier"                            # song-title correction
     .build/release/Vox --self-test                                      # helper checks
     .build/release/Vox --model-status                                   # is the on-device model ready?
-    .build/release/Vox --render-hud /tmp                                # popup design → PNG
     open -n "/Applications/ENTITY Voice.app" --args --permissions /tmp/p.log   # which apps it may control
     open -n "/Applications/ENTITY Voice.app" --args --hud-test 20 [--answer] [--backdrop]   # live popup: drawing cost, screenshots
 
-Only in a `./build.sh --dev` build (they use the app's mic, Accessibility and Automation permissions):
+Only in a `./build.sh --dev` build. The first two draw the app without running a command or opening the mic; the others
+use the app's mic, Accessibility and Automation permissions:
 
+    …/ENTITY Voice.app/Contents/MacOS/ENTITY Voice --snapshots /tmp/shots [--only popup]   # every popup state and page → PNG
+    …/ENTITY Voice.app/Contents/MacOS/ENTITY Voice --idle-test 15                 # CPU at rest: popup hidden, Settings open and closed
     open -n "/Applications/ENTITY Voice.app" --args --exec "<command>" /tmp/x.log  # REALLY executes, logs outcomes
     open -n "/Applications/ENTITY Voice.app" --args --listen-test 8 /tmp/l.log [--continuous]   # mic → transcript, gate stats
     open -n "/Applications/ENTITY Voice.app" --args --lifecycle-test /tmp/c.log   # start/stop the listener 30 times
