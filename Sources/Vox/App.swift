@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var statusItem: NSStatusItem!
     private var hotkey: Hotkey?
     private var ready = false
-    private var pressedAt: Date?
+    private var pressedAt: TimeInterval = 0
     private var startedByPress = false
 
     // Hands-free ("Hey Vox") state. The transcript is shared between waiting and commanding;
@@ -43,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         refreshIcon()
 
         wire()
-        hotkey = Hotkey(down: { [weak self] in Task { @MainActor in self?.hotkeyDown() } },
-                        up: { [weak self] in Task { @MainActor in self?.hotkeyUp() } })
+        hotkey = Hotkey(down: { [weak self] at in Task { @MainActor in self?.hotkeyDown(at: at) } },
+                        up: { [weak self] at in Task { @MainActor in self?.hotkeyUp(at: at) } })
 
         let ws = NSWorkspace.shared.notificationCenter
         for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.sessionDidResignActiveNotification, true),
@@ -318,8 +318,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: Hotkey
 
-    private func hotkeyDown() {
-        pressedAt = Date()
+    private func hotkeyDown(at time: TimeInterval) {
+        pressedAt = time
         if listener.running && listener.continuous {
             if awake { startedByPress = false; endCommand() } else {
                 startedByPress = true
@@ -335,8 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     /// Held longer than a tap: push-to-talk, so finish on release.
-    private func hotkeyUp() {
-        guard startedByPress, let t = pressedAt, Date().timeIntervalSince(t) > 0.4 else { return }
+    private func hotkeyUp(at time: TimeInterval) {
+        guard startedByPress, Hotkey.held(from: pressedAt, to: time) else { return }
         startedByPress = false
         if listener.continuous { endCommand() } else { Task { await listener.stop() } }
     }
@@ -512,7 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return i
     }
 
-    @objc private func talk() { hotkeyDown(); startedByPress = false }
+    @objc private func talk() { hotkeyDown(at: 0); startedByPress = false }
     @objc private func toggleHandsFree() { settings.handsFree.toggle() }
     @objc private func openSettings() { SettingsWindow.shared.show(.general) }
     @objc private func openCommands() { SettingsWindow.shared.show(.commands) }

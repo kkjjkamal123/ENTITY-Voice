@@ -60,15 +60,53 @@ enum TextTools {
         return text
     }
 
-    /// Replaces the selection by pasting, then restores the clipboard.
-    static func replaceSelection(with text: String) async {
-        let pb = NSPasteboard.general
+    /// Where the user is: the app in front, the window and text field with the cursor, and what is selected there.
+    struct Place: Equatable {
+        let app: pid_t
+        var window: AXUIElement?, field: AXUIElement?
+        var selection: CFRange?
+
+        /// nil if no app is in front.
+        static func current() -> Place? {
+            guard let app = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+            let e = AXUIElementCreateApplication(app)
+            AXUIElementSetMessagingTimeout(e, 0.5)      // an app that doesn't answer must not hold ENTITY Voice up
+            func value(_ of: AXUIElement, _ name: String) -> CFTypeRef? {
+                var v: CFTypeRef?
+                return AXUIElementCopyAttributeValue(of, name as CFString, &v) == .success ? v : nil
+            }
+            func element(_ name: String) -> AXUIElement? {
+                value(e, name).flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+            }
+            var place = Place(app: app, window: element(kAXFocusedWindowAttribute), field: element(kAXFocusedUIElementAttribute))
+            if let field = place.field, let v = value(field, kAXSelectedTextRangeAttribute), CFGetTypeID(v) == AXValueGetTypeID() {
+                var range = CFRange()
+                if AXValueGetValue(v as! AXValue, .cfRange, &range) { place.selection = range }
+            }
+            return place
+        }
+
+        static func == (a: Place, b: Place) -> Bool {
+            a.app == b.app && a.window == b.window && a.field == b.field
+                && a.selection?.location == b.selection?.location && a.selection?.length == b.selection?.length
+        }
+    }
+
+    /// Puts `text` over the selection it was made from. If the user has moved on to another app, window or place in
+    /// the text since `start`, nothing is pasted: the text is left on the clipboard. True if it was pasted.
+    static func replaceSelection(at start: Place?, with text: String, now: Place? = .current(), on pb: NSPasteboard = .general) async -> Bool {
+        guard let start, start == now else {
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            return false
+        }
         let saved = snapshot(pb)
         pb.clearContents()
         pb.setString(text, forType: .string)
         Keyboard.press(Key.Combo(key: Key.code["v"]!, mods: .cmd))
         try? await Task.sleep(for: .milliseconds(250))
         restore(pb, saved)
+        return true
     }
 
     static func clipboard() -> String? { NSPasteboard.general.string(forType: .string)?.nilIfEmpty }

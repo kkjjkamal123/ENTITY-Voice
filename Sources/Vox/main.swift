@@ -143,6 +143,60 @@ if args.contains("--self-test") {
         listener.grace(6)
         check("still waiting for a command", "\(listener.isOver(at: now + 5, continuous: true, silenceTimeout: 2))", "false")
         check("silence ends the wait", "\((0..<2).map { _ in listener.isOver(at: now + 7, continuous: true, silenceTimeout: 2) })", "[true, false]")
+        /// Runs asynchronous work to its end from here.
+        @MainActor func wait(_ work: @escaping @MainActor () async -> Void) {
+            var done = false
+            Task { @MainActor in await work(); done = true }
+            while !done { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        }
+
+        // "Fix grammar" pastes only into the place the text came from; anywhere else the text stays on the clipboard.
+        let here = TextTools.Place(app: 1, window: AXUIElementCreateApplication(1), field: AXUIElementCreateApplication(2), selection: CFRange(location: 5, length: 9))
+        var otherApp = here, otherWindow = here, otherField = here, movedCursor = here
+        otherApp = TextTools.Place(app: 7, window: here.window, field: here.field, selection: here.selection)
+        otherWindow.window = AXUIElementCreateApplication(3)
+        otherField.field = AXUIElementCreateApplication(3)
+        movedCursor.selection = CFRange(location: 6, length: 0)
+        var same = here
+        same.field = AXUIElementCreateApplication(2)      // a second look at the same field is a new reference
+        check("same place", "\(same == here)", "true")
+        let board = NSPasteboard(name: .init("vox.self-test"))      // never the user's clipboard, and nothing is typed
+        for (name, now) in [("another app", otherApp), ("another window", otherWindow), ("another field", otherField), ("the cursor moved", movedCursor), ("no app in front", nil)] {
+            board.clearContents()
+            var pasted = true
+            wait { pasted = await TextTools.replaceSelection(at: here, with: "Fixed text", now: now, on: board) }
+            check("fix grammar, then \(name)", "\(pasted) \(board.string(forType: .string) ?? "")", "false Fixed text")
+        }
+        board.releaseGlobally()
+
+        // A quick double ⌥Space while the mic is still opening (Bluetooth headphones on): it just closes again.
+        /// A microphone that takes a moment to open, like the real one, and records nothing.
+        final class SlowMicrophone: Microphone, @unchecked Sendable {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+            var onError: () -> Void = {}
+            var opening = false, stopped = false, isRunning = false
+            func start() async { opening = true; try? await Task.sleep(for: .milliseconds(300)); isRunning = !stopped }
+            func stop() { stopped = true; isRunning = false }
+        }
+        let mic = SlowMicrophone(), tapped = Listener()
+        var ended = "", closing = 0.0
+        tapped.testMicrophone = mic
+        wait {
+            let start = Task { @MainActor in
+                do { try await tapped.start(); ended = "listening" } catch is CancellationError { ended = "cancelled" } catch { ended = error.localizedDescription }
+            }
+            while !mic.opening, ended.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+            let t = Date()
+            await tapped.stop()
+            closing = Date().timeIntervalSince(t)
+            await start.value
+        }
+        if mic.opening {
+            check("double tap while the mic opens", ended, "cancelled")
+            check("the mic is closed after it, at once", "\(tapped.running || mic.isRunning || closing > 2)", "false")
+        } else { print("(double tap not checked: \(ended))") }
+        check("a tap is not a hold", "\([0.08, 0.39, 0.41, 2].map { Hotkey.held(from: 100, to: 100 + $0) })", "[false, false, true, true]")
+
         print("\(total - failed)/\(total) passed")
         exit(failed == 0 ? 0 : 1)
     }

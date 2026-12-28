@@ -1,13 +1,22 @@
 import AVFoundation
 import CoreMedia
 
+/// A microphone opened by itself, without the audio engine. The self-test uses one that records nothing.
+protocol Microphone: AnyObject, Sendable {
+    var format: AVAudioFormat { get }
+    var onError: () -> Void { get set }
+    var isRunning: Bool { get }
+    func start() async
+    func stop()
+}
+
 /// Records one specific microphone (the Mac's own) without going through the system default input.
 ///
 /// AVAudioEngine always opens the default input first, and when that is a Bluetooth headset, merely
 /// opening it switches the headset into call mode, even if the engine is then pointed elsewhere. A capture
 /// session opens only the device it's given. Audio arrives in ~20 ms pieces; they're joined into ~100 ms
 /// buffers so the listener's timing (gate, pre-roll, silence) works the same as with the engine.
-final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+final class MicCapture: NSObject, Microphone, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     /// Full rate: capturing at 16 kHz cost the same CPU and recognized "Hey Vox" worse.
     static let rate = 48000.0
     let format: AVAudioFormat

@@ -407,8 +407,12 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Text tools
 
+    static let leftOnClipboard = "You moved on, so I left the new text on the clipboard. Press Command V where you want it."
+    private static let longestText = 6000
+
     private func textTool(_ op: TextTools.Operation, _ source: Action.TextSource) async -> Outcome {
         let text: String?
+        let before = TextTools.Place.current()
         switch source {
         case .selection: text = await TextTools.selectedText()
         case .page: text = await TextTools.pageText()
@@ -418,11 +422,14 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             return .failed(source == .clipboard ? "Your clipboard is empty." : "Select some text first.")
         }
         if op == .read { return .info(String(text.prefix(4000))) }
-        let result = await brain.transform(String(text.prefix(6000)), instruction: op.instruction)
+        // Looked at again after the copy: being asked the first time makes some apps start describing their text fields.
+        let place = TextTools.Place.current(), start = place?.app == before?.app ? place : nil
+        // The model reads the first 6000 characters; replacing a longer selection with those would lose the rest.
+        if op.replaces, text.count > Self.longestText { return .failed("That's too much text to replace at once. Select a shorter part.") }
+        let result = await brain.transform(String(text.prefix(Self.longestText)), instruction: op.instruction)
         guard !result.isEmpty else { return .failed("I couldn't do that with this text.") }
         if op.replaces, source == .selection {
-            await TextTools.replaceSelection(with: result)
-            return .done
+            return await TextTools.replaceSelection(at: start, with: result) ? .done : .info(Self.leftOnClipboard)
         }
         return .info(result)
     }

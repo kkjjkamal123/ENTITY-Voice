@@ -56,10 +56,14 @@ final class Listener: @unchecked Sendable {
     /// touched, so choosing the device has to happen first, on a new engine.
     private var audio = AVAudioEngine()
     /// Used instead of the engine when listening with the built-in mic while the default input is Bluetooth.
-    private var capture: MicCapture?
+    private var capture: (any Microphone)?
+    /// The microphone to open instead of choosing one (self-test).
+    var testMicrophone: (any Microphone)?
     /// Whether the engine's input is in use; touching `inputNode` otherwise would open the default mic.
     private var tapInstalled = false
     private var analyzer: SpeechAnalyzer?
+    /// The analyzer has been given audio to work on; one that hasn't never finishes, it can only be cancelled.
+    private var analyzing = false
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
     private var locale = Locale(identifier: "en-US")
@@ -191,6 +195,7 @@ final class Listener: @unchecked Sendable {
         let analyzer = SpeechAnalyzer(modules: [transcriber],
                                       options: .init(priority: .userInitiated, modelRetention: continuous ? .processLifetime : .lingering))
         self.analyzer = analyzer
+        analyzing = false
 
         let context = AnalysisContext()
         context.contextualStrings[.general] = Array(contextNames.prefix(300))
@@ -205,7 +210,7 @@ final class Listener: @unchecked Sendable {
         }
         // The format is only known once the capture or engine exists; buffers are handled further down.
         let sink = BufferSink()
-        if let builtIn, let c = MicCapture(device: builtIn, onBuffer: { @Sendable in sink.handle?($0) }) {
+        if let c = testMicrophone ?? builtIn.flatMap({ MicCapture(device: $0, onBuffer: { @Sendable in sink.handle?($0) }) }) {
             capture = c
             micFormat = c.format
             c.onError = { [weak self] in
@@ -214,14 +219,14 @@ final class Listener: @unchecked Sendable {
                     self.onConfigChange()
                 }
             }
-            diagnostics = "using \(builtIn.localizedName) (default input is Bluetooth)"
+            diagnostics = "using \(builtIn?.localizedName ?? "a test microphone") (default input is Bluetooth)"
         } else {
             audio = AVAudioEngine()
             configureVoiceProcessing()
             micFormat = audio.inputNode.outputFormat(forBus: 0)
             diagnostics = "using the default input"
         }
-        if let id = capture != nil ? AudioDevices.builtInInput() : AudioDevices.defaultInput(), !voiceProcessing {
+        if testMicrophone == nil, let id = capture != nil ? AudioDevices.builtInInput() : AudioDevices.defaultInput(), !voiceProcessing {
             AudioDevices.useLargeBuffers(id)
         }
         diagnostics += ", format: \(micFormat)"
@@ -295,6 +300,8 @@ final class Listener: @unchecked Sendable {
         }
         if let capture {
             await capture.start()
+            // Closed again while it was opening (a quick double ⌥Space): a stopped mic then is no fault of the mic.
+            try stillCurrent()
             guard capture.isRunning else { throw NSError(domain: "Vox", code: 2, userInfo: [NSLocalizedDescriptionKey: "The microphone didn't start"]) }
         } else {
             // ~100 ms buffers: small enough for low latency, large enough to keep wakeups rare.
@@ -305,6 +312,7 @@ final class Listener: @unchecked Sendable {
             try audio.start()
         }
         try stillCurrent()
+        analyzing = true
         try await analyzer.start(inputSequence: stream)
     }
 
@@ -411,7 +419,7 @@ final class Listener: @unchecked Sendable {
     func stop() async {
         guard running else { await stopping?.value; return }
         teardown()
-        let analyzer = self.analyzer, results = resultsTask
+        let analyzer = self.analyzer, results = resultsTask, started = analyzing
         self.analyzer = nil
         resultsTask = nil
         let t = Task { @MainActor in
@@ -422,7 +430,8 @@ final class Listener: @unchecked Sendable {
                 await analyzer?.cancelAndFinishNow()
                 results?.cancel()
             }
-            try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+            if started { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
+            else { await analyzer?.cancelAndFinishNow() }
             await results?.value
             watchdog.cancel()
         }
