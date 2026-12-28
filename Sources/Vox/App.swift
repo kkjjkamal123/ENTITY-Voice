@@ -114,7 +114,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         SettingsWindow.shared.speak = { [weak self] in self?.executor.speak($0) }
         SettingsWindow.shared.talk = { [weak self] in self?.talk() }
+        SettingsWindow.shared.connectSpotify = { [weak self] in self?.connectSpotify() }
 
+        executor.onStart = { [weak self] in self?.hud.started($0) }
         executor.onDone = { [weak self] action, outcome in
             guard let self else { return }
             trace("did \(action) → \(outcome)")
@@ -439,32 +441,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: Menu
 
+    private var status: VoiceStatus {
+        if [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) { return .microphoneOff }
+        if !ready { return .starting }
+        if awake || (listener.running && !listener.continuous) { return .listening }
+        if listener.running { return .waiting }
+        return settings.handsFree && screenAsleep ? .paused : .pushToTalk
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let status: String
-        let micDenied = [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
-        if micDenied { status = "Microphone access is off" }
-        else if !ready { status = "Starting…" }
-        else if awake || (listener.running && !listener.continuous) { status = "Listening…" }
-        else if listener.running { status = "Waiting for “Hey Vox”" }
-        else if settings.handsFree && screenAsleep { status = "Paused while the screen is off" }
-        else { status = "Hold ⌥ Space to talk" }
-        let head = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
-        head.isEnabled = false
-        if micDenied { menu.addItem(item("Allow Microphone…", #selector(openPermissions))) }
-        if hotkey?.registered == false {
-            let h = menu.addItem(withTitle: "⌥Space is taken by another app", action: nil, keyEquivalent: "")
-            h.isEnabled = false
-        }
+        let status = status
+        menu.addItem(.sectionHeader(title: status.title))
+        if status == .microphoneOff { menu.addItem(item("Allow Microphone…", #selector(openPermissions), symbol: "mic.slash")) }
+        if hotkey?.registered == false { menu.addItem(info("⌥Space is taken by another app", symbol: "exclamationmark.triangle")) }
 
-        menu.addItem(item("Talk to ENTITY Voice", #selector(talk), " ", [.option]))
-        let hf = item("Listen for “Hey Vox”", #selector(toggleHandsFree))
+        menu.addItem(item("Talk to ENTITY Voice", #selector(talk), " ", [.option], symbol: "mic"))
+        let hf = item("Listen for “Hey Vox”", #selector(toggleHandsFree), symbol: "ear")
         hf.state = settings.handsFree ? .on : .off
         menu.addItem(hf)
 
         let alarms = Schedule.shared.alarms.sorted { $0.fire < $1.fire }
         if !alarms.isEmpty {
-            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: "Timers and Alarms"))
             for a in alarms {
                 let when = a.isTimer ? "\(a.label) timer · ends \(a.fire.formatted(date: .omitted, time: .shortened))"
                     : "Alarm · \(Schedule.spoken(a.fire))"
@@ -473,40 +472,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 cancel.target = self
                 cancel.representedObject = a.id
                 sub.addItem(cancel)
-                let it = menu.addItem(withTitle: when, action: nil, keyEquivalent: "")
-                it.image = NSImage(systemSymbolName: a.isTimer ? "timer" : "alarm", accessibilityDescription: nil)
+                let it = info(when, symbol: a.isTimer ? "timer" : "alarm")
+                it.isEnabled = true
                 it.submenu = sub
+                menu.addItem(it)
             }
         }
 
         if !recent.isEmpty {
-            menu.addItem(.separator())
-            let h = menu.addItem(withTitle: "Recent", action: nil, keyEquivalent: "")
-            h.isEnabled = false
+            menu.addItem(.sectionHeader(title: "Recent"))
             for r in recent {
-                let title = r.text.count > 60 ? r.text.prefix(59) + "…" : r.text
-                let it = menu.addItem(withTitle: String(title), action: nil, keyEquivalent: "")
-                it.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: r.failed ? "Failed" : nil)
+                let it = info(r.text.count > 60 ? r.text.prefix(59) + "…" : r.text, symbol: r.symbol, described: r.failed ? "Failed" : nil)
                 it.toolTip = r.text + "\n" + r.when.formatted(date: .omitted, time: .shortened)
-                it.isEnabled = false
+                menu.addItem(it)
             }
         }
 
         menu.addItem(.separator())
-        menu.addItem(item("About ENTITY Voice", #selector(openAbout)))
-        menu.addItem(item("Settings…", #selector(openSettings), ","))
-        menu.addItem(item("What Can I Say?", #selector(openCommands)))
-        menu.addItem(item(!Spotify.Credentials.saved ? "Connect Spotify…" : "Spotify Connected ✓", #selector(connectSpotify)))
-        if !brain.isAvailable {
-            let m = menu.addItem(withTitle: "Turn on Apple Intelligence for smarter answers", action: nil, keyEquivalent: "")
-            m.isEnabled = false
-        }
+        menu.addItem(item("What Can I Say?", #selector(openCommands), symbol: "text.bubble"))
+        menu.addItem(item(Spotify.Credentials.saved ? "Spotify Connected…" : "Connect Spotify…", #selector(connectSpotify), symbol: "music.note"))
+        menu.addItem(item("Settings…", #selector(openSettings), ",", symbol: "gearshape"))
+        if !brain.isAvailable { menu.addItem(info("Turn on Apple Intelligence for smarter answers", symbol: "sparkles")) }
         menu.addItem(.separator())
+        menu.addItem(item("About ENTITY Voice", #selector(openAbout), symbol: "info.circle"))
         menu.addItem(item("Quit ENTITY Voice", #selector(NSApplication.terminate(_:)), "q"))
     }
 
-    private func item(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+    /// A line that only tells something.
+    private func info(_ title: String, symbol: String, described: String? = nil) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: described)
+        i.isEnabled = false
+        return i
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = [.command], symbol: String? = nil) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         i.keyEquivalentModifierMask = key.isEmpty ? [] : mods
         i.target = action == #selector(NSApplication.terminate(_:)) ? nil : self
         return i
@@ -580,6 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     /// The ENTITY Voice mark; its capsule fills in while ENTITY Voice is taking a command.
     private func refreshIcon() {
+        if SettingsWindow.shared.status != status { SettingsWindow.shared.status = status }
         let active = awake || (listener.running && !listener.continuous)
         statusItem.button?.image = active ? Self.markActive : Self.markIdle
         statusItem.button?.toolTip = active ? "ENTITY Voice · Listening" : listener.running ? "ENTITY Voice · Waiting for “Hey Vox”" : "ENTITY Voice · Hold ⌥Space to talk"

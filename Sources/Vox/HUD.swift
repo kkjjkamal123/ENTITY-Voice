@@ -1,17 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Liquid Glass overlay that drops in under the menu bar: a living orb that follows your voice, the live
-/// transcript, and a chip for each action as it completes.
+/// Liquid Glass overlay that drops in under the menu bar. From top to bottom: what was heard (beside an orb that
+/// follows your voice), a row for each action (running, done, failed), and the answer.
 ///
 /// It never takes focus (typing keeps going to the app you're dictating into), and it only renders while
-/// visible: the orb animates at ≤30 fps and the panel is ordered out when hidden, so it costs nothing idle.
+/// visible: the panel is ordered out when hidden, so it costs nothing idle.
 @MainActor
 final class HUD {
     private let model = HUDModel()
     private let panel: NSPanel
     private var hideWork: DispatchWorkItem?
-    private static let size = NSSize(width: 720, height: 340)
+    static let size = NSSize(width: 720, height: 440)
 
     var onVisibilityChange: (Bool) -> Void = { _ in }
 
@@ -31,11 +31,12 @@ final class HUD {
     }
 
     func show() {
+        model.clear()
+        reveal()
+    }
+
+    private func reveal() {
         hideWork?.cancel()
-        model.final = ""; model.volatile = ""; model.answer = nil; model.hint = nil
-        model.chips = []
-        model.phase = .listening
-        model.level = 0
         if let screen = NSScreen.main {
             let top = screen.visibleFrame.maxY
             panel.setFrameOrigin(NSPoint(x: screen.frame.midX - Self.size.width / 2, y: top - Self.size.height - 4))
@@ -47,6 +48,8 @@ final class HUD {
     }
 
     func text(final: String, volatile: String) {
+        // More words after an answer: the orb goes back to listening.
+        if model.listening, model.phase == .done, model.final + model.volatile != final + volatile { model.phase = .listening }
         if model.final != final { model.final = final }
         if model.volatile != volatile { model.volatile = volatile }
     }
@@ -57,28 +60,20 @@ final class HUD {
 
     func thinking() { model.phase = .thinking }
 
+    /// An action has begun: show it as running until `did` reports how it went.
+    func started(_ action: Action) { model.started(action) }
+
     func did(_ action: Action, _ outcome: Executor.Outcome) {
-        switch action {
-        case .type, .backspace, .beginDictation, .stopListening: return    // dictation shows up in the app itself
-        default: break
-        }
-        var icon: NSImage?
-        if case .openApp(let app) = action { icon = NSWorkspace.shared.icon(forFile: app.url.path) }
-        var failed = false
-        switch outcome {
-        case .failed(let text): failed = true; message(text, hint: nil)
-        case .info(let text): message(text, hint: nil)
-        case .asking(let q): message(q, hint: "Say “yes” or “no”")
-        case .done: break
-        }
-        if !panel.isVisible { show() }
-        model.chips.append(Chip(text: action.description, symbol: failed ? "exclamationmark.triangle.fill" : action.symbol, icon: icon, failed: failed))
-        if model.chips.count > 4 { model.chips.removeFirst() }
+        guard !HUDModel.quiet(action) else { return }
+        model.did(action, outcome)
+        // The popup may have closed (or be fading out) while a slow command ran: bring it back as it was, with the result.
+        if !model.visible { reveal() }
         if case .asking = outcome { hideWork?.cancel() } else if !model.listening { hide() }
     }
 
     func note(_ s: String, symbol: String = "questionmark.bubble") {
-        model.chips.append(Chip(text: s, symbol: symbol, icon: nil, failed: true))
+        model.note(s, symbol: symbol)
+        if panel.isVisible, !model.listening { hide(after: 3) }
     }
 
     /// ENTITY Voice is talking: the orb breathes with the reply instead of following the mic.
@@ -89,21 +84,16 @@ final class HUD {
 
     /// A spoken answer or result: show it and keep the HUD up long enough to read.
     func answer(_ text: String) {
-        if !panel.isVisible { show() }
-        message(text, hint: nil)
+        if !model.visible { show() }
+        model.answer = text
+        model.hint = nil
         model.phase = .done
         hide()
     }
 
-    private func message(_ text: String, hint: String?) {
-        model.answer = text
-        model.hint = hint
-        if hint == nil { model.phase = .done }
-    }
-
     func hide(after seconds: Double = 0.9) {
         hideWork?.cancel()
-        if model.phase != .thinking && !model.chips.isEmpty { model.phase = .done }
+        model.settle()
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
             model.visible = false
@@ -113,39 +103,25 @@ final class HUD {
             }
         }
         hideWork = w
+        // Long enough to read the answer, or to see how a step that is still running turns out.
         let reading = model.answer.map { max(3.5, min(14, Double($0.count) / 15)) } ?? 0
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(seconds, reading), execute: w)
+        let busy: Double = model.phase == .thinking ? 8 : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(seconds, reading, busy), execute: w)
     }
 }
 
-extension HUD {
-    /// Renders the HUD with sample content to a PNG (for checking the design without a screen).
-    static func renderSample(to path: String, dark: Bool) {
-        let m = HUDModel()
-        m.visible = true
-        m.final = "Open YouTube and play a random"
-        m.volatile = "LTT video"
-        m.level = 0.6
-        m.answer = "Playing “Building the Rarest PC”."
-        m.chips = [Chip(text: "Open YouTube", symbol: "safari", icon: nil),
-                   Chip(text: "Play random LTT video on YouTube", symbol: "music.note", icon: nil)]
-        let view = HUDView(model: m, preview: true)
-            .background(dark ? Color(white: 0.16) : Color(white: 0.9))
-            .environment(\.colorScheme, dark ? .dark : .light)
-        let r = ImageRenderer(content: view)
-        r.scale = 2
-        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-        }
-    }
-}
-
-struct Chip: Identifiable {
+/// One action in the popup.
+struct Step: Identifiable {
+    enum State { case running, done, asking, stopped, failed, offline }
     let id = UUID()
     let text: String
     let symbol: String
-    let icon: NSImage?
-    var failed = false
+    var icon: NSImage?
+    var state = State.running
+    /// The action whose result this step is waiting for ("Yes" once a question has been answered).
+    var action = ""
+
+    var failed: Bool { state == .failed || state == .offline }
 }
 
 @MainActor @Observable
@@ -159,181 +135,287 @@ final class HUDModel {
     var hint: String?
     var listening = false
     var speaking = false
-    var chips: [Chip] = []
+    var steps: [Step] = []
     var level: CGFloat = 0
+
+    func clear() {
+        final = ""; volatile = ""; answer = nil; hint = nil
+        steps = []
+        phase = .listening
+        level = 0
+    }
+
+    /// Dictation shows up in the app being typed into, and "stop listening" in the popup closing.
+    static func quiet(_ action: Action) -> Bool {
+        switch action { case .type, .backspace, .beginDictation, .stopListening: return true; default: return false }
+    }
+
+    func started(_ action: Action) {
+        guard !Self.quiet(action) else { return }
+        switch action {
+        case .confirm, .send:
+            // The answer to a question carries on the step that asked it.
+            if let i = steps.lastIndex(where: { $0.state == .asking }) {
+                steps[i].state = .running
+                steps[i].action = action.description
+                return
+            }
+        default: break
+        }
+        var icon: NSImage?
+        if case .openApp(let app) = action { icon = NSWorkspace.shared.icon(forFile: app.url.path) }
+        add(Step(text: action.description, symbol: action.symbol, icon: icon, action: action.description))
+    }
+
+    func did(_ action: Action, _ outcome: Executor.Outcome) {
+        // Not there when the popup was cleared for a new command while this one ran.
+        if !steps.contains(where: { $0.state == .running && $0.action == action.description }) { started(action) }
+        guard let i = steps.firstIndex(where: { $0.state == .running && $0.action == action.description }) else { return }
+        switch outcome {
+        case .done:
+            steps[i].state = .done
+            phase = listening ? .listening : .done
+        case .info(let text):
+            steps[i].state = .done
+            say(text)
+        case .failed(let text):
+            steps[i].state = text == Executor.offlineText ? .offline : .failed
+            say(text)
+        case .asking(let q):
+            steps[i].state = .asking
+            answer = q
+            hint = "Say “yes” or “no”"
+            phase = .listening
+        }
+        if case .confirm(false) = action { steps[i].state = .stopped }
+    }
+
+    /// Something to know that isn't an action's result ("Didn't catch …", "Microphone access is off").
+    func note(_ s: String, symbol: String) {
+        add(Step(text: s, symbol: symbol, state: .failed))
+        phase = listening ? .listening : .done
+    }
+
+    /// Nothing more to hear: the orb turns into the result, or keeps moving while a step is still running.
+    func settle() {
+        if steps.contains(where: { $0.state == .running }) { phase = .thinking }
+        else if !steps.isEmpty, phase != .thinking { phase = .done }
+    }
+
+    private func say(_ text: String) {
+        answer = text
+        hint = nil
+        phase = .done
+    }
+
+    private func add(_ step: Step) {
+        steps.append(step)
+        if steps.count > 4 { steps.removeFirst() }
+    }
+
+    /// The end of what was heard, cut between words, so two lines always hold it and the newest words show.
+    static func tail(_ s: String, limit: Int = 88) -> String {
+        guard s.count > limit else { return s }
+        let end = s.suffix(limit)
+        return "… " + (end.firstIndex(of: " ").map { end[end.index(after: $0)...] } ?? end)
+    }
 }
 
 struct HUDView: View {
     let model: HUDModel
-    /// Static rendering for design checks (the offscreen renderer can't draw glass or animations).
-    var preview = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack {
             if model.visible {
-                card
+                HUDCard(model: model)
                     .transition(reduceMotion ? .opacity : .asymmetric(
                         insertion: .scale(scale: 0.6, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -18)),
                         removal: .scale(scale: 0.85, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -10))))
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 720, height: 340, alignment: .top)
+        .frame(width: HUD.size.width, height: HUD.size.height, alignment: .top)
         .animation(.spring(response: 0.45, dampingFraction: 0.72), value: model.visible)
     }
+}
 
-    private var card: some View {
+private struct HUDCard: View {
+    let model: HUDModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 14) {
-                Group {
-                    if preview { Orb(level: model.level, phase: model.phase, still: true) }
-                    else if model.speaking { LiveOrb(level: 0, mode: .speaking).transition(.scale.combined(with: .opacity)) }
-                    else if model.phase == .done { Orb(level: 0, phase: .done, failed: model.chips.last?.failed == true) }
-                    else { LiveOrb(level: model.level, mode: model.phase == .thinking ? .thinking : .listening).transition(.scale.combined(with: .opacity)) }
+            HStack(spacing: 14) {
+                HUDOrb(model: model)
+                // Two lines tall from the start, so the popup keeps its size while words come in.
+                HeardText(model: model).frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44, alignment: .leading)
+            }
+            if !model.steps.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(model.steps) { step in StepRow(step: step).transition(.opacity) }
                 }
-                    .frame(width: 42, height: 42)
-                    .animation(.spring(response: 0.4, dampingFraction: 0.75), value: model.speaking)
-                    .accessibilityLabel(model.speaking ? "Speaking" : model.phase == .thinking ? "Thinking" : model.phase == .done ? "Done" : "Listening")
-                transcript
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+                .background(.primary.opacity(0.07), in: .rect(cornerRadius: 14))
             }
             if let answer = model.answer {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(answer)
-                        .font(.system(size: 14.5, weight: .regular, design: .rounded))
-                        .foregroundStyle(.primary.opacity(0.92))
-                        .lineLimit(6)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let hint = model.hint {
-                        Label(hint, systemImage: "mic.fill")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.tint)
-                    }
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            if !model.chips.isEmpty {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach(model.chips) { chip in
-                            ChipView(chip: chip, preview: preview)
-                                .transition(.scale(scale: 0.5).combined(with: .opacity))
-                        }
-                    }
-                }
+                AnswerText(answer: answer, hint: model.hint).transition(.opacity)
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
         .frame(width: 560, alignment: .leading)
-        .modifier(Glass(preview: preview, shape: RoundedRectangle(cornerRadius: 30, style: .continuous)))
+        .modifier(PopupGlass())
         .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
         .padding(.top, 6)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.chips.count)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.answer)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: model.steps.count)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: model.answer)
     }
+}
 
-    private var transcript: some View {
-        let heard = (model.final + " " + model.volatile).trimmingCharacters(in: .whitespaces)
-        return Group {
+/// Reads the mic level by itself, so ten level updates a second redraw only the orb.
+private struct HUDOrb: View {
+    let model: HUDModel
+
+    var body: some View {
+        Group {
+            if model.speaking { LiveOrb(level: 0, mode: .speaking).transition(.scale.combined(with: .opacity)) }
+            else if model.phase == .done { ResultBadge(state: model.steps.last?.state ?? .done) }
+            else { LiveOrb(level: model.level, mode: model.phase == .thinking ? .thinking : .listening).transition(.scale.combined(with: .opacity)) }
+        }
+        .frame(width: 42, height: 42)
+        .animation(.spring(response: 0.4, dampingFraction: 0.75), value: model.speaking)
+        .animation(.spring(response: 0.4, dampingFraction: 0.6), value: model.phase == .done)
+        .accessibilityLabel(model.speaking ? "Speaking" : model.phase == .thinking ? "Working" : model.phase == .done ? "Finished" : "Listening")
+    }
+}
+
+private struct HeardText: View {
+    let model: HUDModel
+
+    var body: some View {
+        let volatile = HUDModel.tail(model.volatile)
+        let final = volatile.count >= 88 ? "" : HUDModel.tail(model.final, limit: 88 - volatile.count)
+        let heard = (final + " " + volatile).trimmingCharacters(in: .whitespaces)
+        VStack(alignment: .leading, spacing: 2) {
             if heard.isEmpty {
-                Text(model.phase == .thinking ? "Thinking…" : "Listening…")
-                    .foregroundStyle(.secondary)
+                Text(title)
+                if model.phase == .listening, model.answer == nil {
+                    Text("Try “open Safari” or “set a timer for 10 minutes”")
+                        .font(.system(size: 13, design: .rounded)).foregroundStyle(.primary.opacity(0.7))
+                }
             } else {
-                Text("\(Text(model.final).foregroundStyle(.primary)) \(Text(model.volatile).foregroundStyle(.secondary))")
+                Text("\(Text(final)) \(Text(volatile).foregroundStyle(.primary.opacity(0.6)))")
             }
         }
-        .font(.system(size: 18, weight: .semibold, design: .rounded))
+        // Once there is an answer it leads, and what was heard steps back.
+        .font(.system(size: model.answer == nil || heard.isEmpty ? 17 : 14.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(.primary.opacity(model.answer == nil ? 1 : 0.72))
         .lineLimit(2)
-        .truncationMode(.head)
         .contentTransition(.interpolate)
         .animation(.smooth(duration: 0.18), value: heard)
     }
-}
 
-private struct Glass<S: Shape>: ViewModifier {
-    let preview: Bool
-    let shape: S
-    var tint: Color? = nil
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    func body(content: Content) -> some View {
-        if preview || reduceTransparency {
-            content.background(shape.fill(.background.secondary)).overlay(shape.stroke(.white.opacity(0.25)))
-        } else {
-            content.glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: shape)
+    private var title: String {
+        switch model.phase {
+        case .listening: return "Listening…"
+        case .thinking: return "Thinking…"
+        case .done: return model.steps.last?.failed == true ? "Not listening" : "ENTITY Voice"
         }
     }
 }
 
-private struct ChipView: View {
-    let chip: Chip
-    var preview = false
+private struct StepRow: View {
+    let step: Step
+
     var body: some View {
-        HStack(spacing: 6) {
-            if let icon = chip.icon {
-                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-            } else {
-                Image(systemName: chip.symbol).font(.system(size: 11, weight: .semibold))
+        HStack(spacing: 10) {
+            Group {
+                if let icon = step.icon { Image(nsImage: icon).resizable() }
+                else { Image(systemName: step.symbol).font(.system(size: 12, weight: .semibold)) }
             }
-            Text(chip.text).font(.system(size: 12, weight: .medium, design: .rounded)).lineLimit(1)
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+            Text(step.text).font(.system(size: 13, weight: .medium, design: .rounded)).lineLimit(1)
+            Spacer(minLength: 8)
+            Group {
+                switch step.state {
+                case .running: ProgressView().controlSize(.mini).accessibilityLabel("Running")
+                case .done: Image(systemName: "checkmark").foregroundStyle(.green).accessibilityLabel("Done")
+                case .asking: Image(systemName: "questionmark").accessibilityLabel("Waiting for your answer")
+                case .stopped: Image(systemName: "xmark").accessibilityLabel("Cancelled")
+                case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Needs attention")
+                case .offline: Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityLabel("Offline")
+                }
+            }
+            .font(.system(size: 12, weight: .bold))
+            .frame(width: 18, height: 18)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .modifier(Glass(preview: preview, shape: Capsule(), tint: (chip.failed ? Color.red : Color.accentColor).opacity(0.28)))
+        .frame(height: 26)
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Two counter-rotating aurora gradients that swell with your voice. Turns into a check when done.
-private struct Orb: View {
-    let level: CGFloat
-    let phase: HUDModel.Phase
-    var still = false
-    /// Done, but the last step didn't work: a warning instead of a check.
-    var failed = false
-
-    private static let colors: [Color] = [
-        Color(red: 0.25, green: 0.85, blue: 1.0), Color(red: 0.35, green: 0.35, blue: 1.0), Color(red: 0.78, green: 0.3, blue: 1.0),
-        Color(red: 1.0, green: 0.35, blue: 0.62), Color(red: 1.0, green: 0.62, blue: 0.3), Color(red: 0.25, green: 0.85, blue: 1.0),
-    ]
+private struct AnswerText: View {
+    let answer: String
+    let hint: String?
 
     var body: some View {
-        ZStack {
-            if phase == .done {
-                Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(.white, LinearGradient(colors: failed ? [.orange, .red] : [.green, .mint], startPoint: .top, endPoint: .bottom))
-                    .transition(.scale(scale: 0.3).combined(with: .opacity))
-                    .symbolEffect(.bounce, value: phase == .done)
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { ctx in
-                    let t = still ? 1 : ctx.date.timeIntervalSinceReferenceDate * (phase == .thinking ? 2.4 : 1)
-                    ZStack {
-                        Circle()
-                            .fill(AngularGradient(colors: Self.colors, center: .center, angle: .degrees(t * 80)))
-                            .blur(radius: 7)
-                            .scaleEffect(0.82 + level * 0.45)
-                            .opacity(0.9)
-                        Circle()
-                            .fill(AngularGradient(colors: Self.colors.reversed(), center: .center, angle: .degrees(-t * 130)))
-                            .scaleEffect(0.62 + level * 0.3)
-                            .blur(radius: 2.5)
-                        Circle()
-                            .fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: 12))
-                            .scaleEffect(0.7 + level * 0.8)
-                    }
-                    .compositingGroup()
-                }
-                .transition(.scale.combined(with: .opacity))
+        // A short answer is the headline; a long one is something to read.
+        let short = answer.count <= 110
+        VStack(alignment: .leading, spacing: 8) {
+            Text(answer)
+                .font(.system(size: short ? 17 : 14, weight: short ? .semibold : .regular, design: .rounded))
+                .lineSpacing(short ? 0 : 1.5)
+                .lineLimit(9)
+                .fixedSize(horizontal: false, vertical: true)
+            if let hint {
+                Label(hint, systemImage: "mic.fill")
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.primary.opacity(0.12), in: .capsule)
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.6), value: phase == .done)
-        .animation(.easeOut(duration: 0.1), value: level)
+        .padding(.horizontal, 2)
+        .padding(.bottom, 2)
     }
 }
 
-/// The orb while listening, drawn by Core Animation: the gradients spin inside the window server, so Vox
-/// itself does no work per frame (the SwiftUI version redrew blurred gradients 30 times a second, ~5% CPU).
+/// Liquid Glass with a wash of the window colour under the text, so it stays readable over any wallpaper.
+private struct PopupGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(.background, in: shape).overlay(shape.stroke(.primary.opacity(0.2)))
+        } else {
+            content.glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.5)), in: shape)
+        }
+    }
+}
+
+/// What the orb turns into when a command is over.
+private struct ResultBadge: View {
+    let state: Step.State
+
+    var body: some View {
+        let (symbol, colors): (String, [Color]) = switch state {
+            case .failed, .offline: ("exclamationmark.circle.fill", [.orange, .red])
+            case .asking: ("questionmark.circle.fill", [.blue, .indigo])
+            case .stopped: ("xmark.circle.fill", [.gray, .secondary])
+            case .running, .done: ("checkmark.circle.fill", [.green, .mint])
+        }
+        Image(systemName: symbol)
+            .font(.system(size: 34, weight: .semibold))
+            .foregroundStyle(.white, LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+            .transition(.scale(scale: 0.3).combined(with: .opacity))
+    }
+}
+
+/// The orb, two counter-rotating aurora gradients that swell with your voice, drawn by Core Animation: the
+/// gradients spin inside the window server, so Vox itself does no work per frame (redrawing them cost ~5% CPU).
 /// Only the voice level changes from here, at the mic's 10 updates a second.
 private struct LiveOrb: NSViewRepresentable {
     let level: CGFloat

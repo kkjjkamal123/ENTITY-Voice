@@ -14,6 +14,8 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         case asking(String)        // waiting for yes / no
     }
 
+    /// An action's turn has come and it is running now.
+    var onStart: (Action) -> Void = { _ in }
     var onDone: (Action, Outcome) -> Void = { _, _ in }
     /// A question for the user; the app keeps listening for "yes" or "no".
     var onPrompt: (String) -> Void = { _ in }
@@ -52,6 +54,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         let previous = tail
         tail = Task { @MainActor in
             await previous?.value
+            self.onStart(action)
             let busy = Self.busy()
             defer { ProcessInfo.processInfo.endActivity(busy) }
             // A command that never finishes (an app that stops answering, a tool that hangs) must not hold up
@@ -118,7 +121,8 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Actions
 
-    private static let offline = Outcome.failed("You're offline. Connect to the internet and ask again.")
+    static let offlineText = "You're offline. Connect to the internet and ask again."
+    private static let offline = Outcome.failed(offlineText)
 
     private func perform(_ action: Action) async -> Outcome {
         let opened = justOpened

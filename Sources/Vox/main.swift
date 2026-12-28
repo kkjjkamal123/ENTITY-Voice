@@ -9,15 +9,17 @@ import FoundationModels
 // contain "hey vox" and only what follows it is treated as a command.
 let args = CommandLine.arguments
 
-// `Vox --render-hud <dir>`: write the HUD design, light and dark, as PNGs.
-if let i = args.firstIndex(of: "--render-hud"), i + 1 < args.count {
-    _ = NSApplication.shared
-    MainActor.assumeIsolated {
-        HUD.renderSample(to: args[i + 1] + "/hud-light.png", dark: false)
-        HUD.renderSample(to: args[i + 1] + "/hud-dark.png", dark: true)
-    }
-    exit(0)
+#if VOX_DEV
+// `Vox --snapshots <dir> [--only <text>]`: every popup state and Settings page, light and dark, as PNGs.
+if let i = args.firstIndex(of: "--snapshots"), i + 1 < args.count {
+    let only = args.firstIndex(of: "--only").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    MainActor.assumeIsolated { Snapshots.run(to: args[i + 1], only: only) }
 }
+// `Vox --idle-test <seconds>`: CPU with the popup hidden and Settings closed, then with each Settings page open.
+if let i = args.firstIndex(of: "--idle-test"), i + 1 < args.count, let secs = Double(args[i + 1]) {
+    MainActor.assumeIsolated { Snapshots.idle(seconds: secs) }
+}
+#endif
 
 // `Vox --hud-test <seconds>`: show the live popup listening to a fake voice, to measure what drawing it costs.
 if let i = args.firstIndex(of: "--hud-test"), i + 1 < args.count, let secs = Double(args[i + 1]) {
@@ -143,6 +145,7 @@ if args.contains("--self-test") {
         listener.grace(6)
         check("still waiting for a command", "\(listener.isOver(at: now + 5, continuous: true, silenceTimeout: 2))", "false")
         check("silence ends the wait", "\((0..<2).map { _ in listener.isOver(at: now + 7, continuous: true, silenceTimeout: 2) })", "[true, false]")
+
         /// Runs asynchronous work to its end from here.
         @MainActor func wait(_ work: @escaping @MainActor () async -> Void) {
             var done = false
@@ -168,6 +171,39 @@ if args.contains("--self-test") {
             check("fix grammar, then \(name)", "\(pasted) \(board.string(forType: .string) ?? "")", "false Fixed text")
         }
         board.releaseGlobally()
+
+        // Every example in "What Can I Say?" is a command the rules know.
+        let unknown = CommandGroup.all.flatMap(\.phrases).filter { phrase in
+            let stream = CommandStream()
+            var ran = 0, missed = false
+            stream.emit = { _ in ran += 1 }
+            stream.onUnparsed = { _ in missed = true }
+            stream.runOnce(phrase)
+            return missed || ran == 0
+        }
+        check("examples are commands", unknown.joined(separator: ", "), "")
+        check("search finds a phrase", CommandGroup.matching("wi-fi").flatMap(\.phrases).joined(), "Turn off Wi-Fi")
+        check("search finds a group", "\(CommandGroup.matching("music and").first?.phrases.count ?? 0)", "8")
+
+        // The popup: a step runs, then shows how it went; the answer to a question carries on the step that asked.
+        let popup = HUDModel()
+        @MainActor func steps() -> String { popup.steps.map { "\($0.text): \($0.state)" }.joined(separator: ", ") }
+        popup.started(.setVolume(40))
+        popup.settle()
+        check("popup: running", steps() + " \(popup.phase)", "Volume 40%: running thinking")
+        popup.did(.setVolume(40), .done)
+        popup.did(.weather(place: nil, dayOffset: 0, rain: false), .failed(Executor.offlineText))
+        check("popup: done and offline", steps() + " \(popup.phase)", "Volume 40%: done, Weather: offline done")
+        popup.clear()
+        popup.did(.emptyTrash, .asking("Really?"))
+        popup.started(.confirm(true))
+        popup.did(.confirm(true), .info("Trash emptied."))
+        check("popup: yes", steps() + " " + (popup.answer ?? ""), "Empty Trash: done Trash emptied.")
+        popup.clear()
+        popup.did(.emptyTrash, .asking("Really?"))
+        popup.did(.confirm(false), .info("OK, I won't."))
+        check("popup: no", steps(), "Empty Trash: stopped")
+        check("popup: long text keeps whole words", HUDModel.tail("remind me to send the summary to everyone", limit: 20), "… summary to everyone")
 
         // A quick double ⌥Space while the mic is still opening (Bluetooth headphones on): it just closes again.
         /// A microphone that takes a moment to open, like the real one, and records nothing.
@@ -457,7 +493,7 @@ if let i = args.firstIndex(of: "--test-spotify"), i + 2 < args.count {
 }
 
 #else
-for flag in ["--exec", "--listen-test", "--lifecycle-test", "--test-spotify"] where args.contains(flag) {
+for flag in ["--snapshots", "--idle-test", "--exec", "--listen-test", "--lifecycle-test", "--test-spotify"] where args.contains(flag) {
     FileHandle.standardError.write(Data("\(flag) is only available in developer builds (./build.sh --dev).\n".utf8))
     exit(64)
 }

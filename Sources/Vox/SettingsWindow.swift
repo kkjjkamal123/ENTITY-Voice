@@ -1,20 +1,46 @@
 import AppKit
 import AVFoundation
-import Combine
 import SwiftUI
 
+/// What ENTITY Voice is doing right now: the first line of the menu and the pill in the Settings toolbar.
+enum VoiceStatus {
+    case microphoneOff, starting, listening, waiting, paused, pushToTalk
+
+    var title: String {
+        switch self {
+        case .microphoneOff: return "Microphone access is off"
+        case .starting: return "Starting…"
+        case .listening: return "Listening…"
+        case .waiting: return "Waiting for “Hey Vox”"
+        case .paused: return "Paused while the screen is off"
+        case .pushToTalk: return "Hold ⌥ Space to talk"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .microphoneOff: return .orange
+        case .starting, .paused: return .secondary
+        case .listening: return .blue
+        case .waiting, .pushToTalk: return .green
+        }
+    }
+}
+
 /// The Settings / welcome window. Vox is a menu-bar app, so the window is created on demand.
-@MainActor
+@MainActor @Observable
 final class SettingsWindow {
     static let shared = SettingsWindow()
-    private var window: NSWindow?
-    private var closeObserver: NSObjectProtocol?
-    var speak: (String) -> Void = { _ in }
+    var status = VoiceStatus.starting
+    @ObservationIgnored private var window: NSWindow?
+    @ObservationIgnored private var closeObserver: NSObjectProtocol?
+    @ObservationIgnored var speak: (String) -> Void = { _ in }
     /// Starts a command, as ⌥Space does (the "Try It" button at the end of setup).
-    var talk: () -> Void = {}
+    @ObservationIgnored var talk: () -> Void = {}
+    @ObservationIgnored var connectSpotify: () -> Void = {}
 
     enum Tab: String, CaseIterable, Identifiable {
-        case welcome, general, voice, permissions, commands, about
+        case welcome, permissions, general, voice, commands, about
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -36,15 +62,23 @@ final class SettingsWindow {
             case .about: return "info.circle.fill"
             }
         }
+        static let groups: [(title: String, tabs: [Tab])] = [("Setup", [.welcome, .permissions]), ("Settings", [.general, .voice]),
+                                                             ("Help", [.commands, .about])]
+    }
+
+    static let size = NSSize(width: 880, height: 700)
+
+    static func style(_ w: NSWindow) {
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        w.titlebarAppearsTransparent = true
+        w.title = "ENTITY Voice"
+        w.isReleasedWhenClosed = false
     }
 
     func show(_ tab: Tab = .general) {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
-                             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.titlebarAppearsTransparent = true
-            w.title = "ENTITY Voice"
-            w.isReleasedWhenClosed = false
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: .titled, backing: .buffered, defer: false)
+            Self.style(w)
             w.center()
             window = w
             // Drop the whole window when closed: a closed window kept its SwiftUI page alive, and the Permissions
@@ -68,7 +102,7 @@ final class SettingsWindow {
     }
 }
 
-private struct SettingsView: View {
+struct SettingsView: View {
     @State private var selection: SettingsWindow.Tab
     let speak: (String) -> Void
     let tryIt: () -> Void
@@ -82,15 +116,21 @@ private struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsWindow.Tab.allCases, selection: $selection) { tab in
-                Label(tab.title, systemImage: tab.symbol).tag(tab)
+            List(selection: $selection) {
+                Brand().listRowSeparator(.hidden).selectionDisabled()
+                ForEach(SettingsWindow.Tab.groups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.tabs) { tab in Label(tab.title, systemImage: tab.symbol).tag(tab) }
+                    }
+                }
             }
-            .navigationSplitViewColumnWidth(190)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(210)
         } detail: {
             ScrollView {
                 Group {
                     switch selection {
-                    case .welcome: WelcomePane(next: { selection = .permissions })
+                    case .welcome: WelcomePane(setUp: { selection = .permissions }, tryIt: tryIt)
                     case .general: GeneralPane()
                     case .voice: VoicePane(speak: speak)
                     case .permissions: PermissionsPane(tryIt: tryIt)
@@ -98,38 +138,214 @@ private struct SettingsView: View {
                     case .about: AboutPane()
                     }
                 }
-                .padding(28)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .id(selection)      // every page opens at its top
+            .background { WindowBackdrop().ignoresSafeArea() }
+            .navigationTitle(selection.title)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) { StatusPill() }
             }
         }
-        .frame(minWidth: 760, minHeight: 560)
+        .frame(minWidth: 820, minHeight: 540)
     }
 }
 
-// MARK: Panes
+// MARK: Building blocks
+
+private struct Brand: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            MarkTile(size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("ENTITY Voice").font(.system(size: 13, weight: .semibold))
+                Text("Version \(AboutPane.version)").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct StatusPill: View {
+    var body: some View {
+        let status = SettingsWindow.shared.status
+        HStack(spacing: 7) {
+            Circle().fill(status.color).frame(width: 7, height: 7)
+            Text(status.title).font(.system(size: 12, weight: .medium))
+        }
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The desktop, blurred, behind the page (the sidebar brings its own), with a wash that keeps text readable.
+private struct WindowBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View { DesktopBlur().overlay(scheme == .dark ? Color.black.opacity(0.45) : .white.opacity(0.35)) }
+}
+
+private struct DesktopBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.blendingMode = .behindWindow
+        v.material = .underWindowBackground
+        return v
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// A titled Liquid Glass card; its rows are separated by hairlines.
+private struct Card<Content: View>: View {
+    var title: String?
+    var symbol: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                HStack(spacing: 7) {
+                    if let symbol { Image(systemName: symbol).foregroundStyle(.tint).accessibilityHidden(true) }
+                    Text(title)
+                }
+                .font(.headline)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Group(subviews: content) { rows in
+                    ForEach(rows) { row in
+                        row.padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                        if row.id != rows.last?.id { Divider().padding(.horizontal, 14) }
+                    }
+                }
+            }
+            .modifier(CardGlass())
+        }
+    }
+}
+
+private struct CardGlass: ViewModifier {
+    var tint: Color?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(.background.secondary, in: .rect(cornerRadius: 16))
+        } else {
+            content.glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: .rect(cornerRadius: 16))
+        }
+    }
+}
+
+/// One setting: its name and what it does on the left, its control on the right.
+private struct Row<Control: View>: View {
+    let title: String
+    var help: String?
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let help { Text(help).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 0)
+            control.labelsHidden().fixedSize()
+        }
+    }
+}
+
+private struct SwitchRow: View {
+    let title: String
+    var help: String?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Row(title: title, help: help) { Toggle(title, isOn: $isOn).toggleStyle(.switch).accessibilityHint(help ?? "") }
+    }
+}
+
+private struct KeyCap: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .padding(.horizontal, 8)
+            .frame(minWidth: 24, minHeight: 22)
+            .background(.primary.opacity(0.08), in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.15)))
+    }
+}
+
+/// A white symbol on a coloured tile.
+private struct SymbolTile: View {
+    let symbol: String
+    let color: Color
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
+            .frame(width: 32, height: 32)
+            .background(color.gradient, in: .rect(cornerRadius: 9))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: Pages
 
 private struct WelcomePane: View {
-    let next: () -> Void
+    let setUp: () -> Void
+    let tryIt: () -> Void
+    private let perms = Permissions.shared
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            MarkTile(size: 96)
-            Text("Meet ENTITY Voice").font(.system(size: 34, weight: .bold, design: .rounded))
-            Text("A voice assistant that runs on your Mac. Speech is recognized on-device, commands start while you're still talking, and it barely touches your battery.")
-                .font(.title3).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 12) {
-                tip("waveform", "Say “Hey Vox”, then your command. Or hold ⌥ Space and talk.")
+        let ready = perms.missing.isEmpty
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 20) {
+                MarkTile(size: 96)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Meet ENTITY Voice").font(.system(size: 30, weight: .bold, design: .rounded))
+                    Text("A voice assistant that runs on your Mac. Commands start while you're still talking, and your voice stays here.")
+                        .font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Card(title: "Three steps to your first command") {
+                step(1, "Allow Microphone and Accessibility", "To hear you, and to type, press keys and move windows for you.") {
+                    if !perms.checked { EmptyView() }
+                    else if ready { AllowedLabel() }
+                    else { Button("Set Up Permissions", action: setUp).buttonStyle(.borderedProminent) }
+                }
+                step(2, "Say “Hey Vox”, or hold the keys and talk", "Join several commands with “and”.") {
+                    HStack(spacing: 4) { KeyCap(text: "⌥"); KeyCap(text: "Space") }
+                }
+                step(3, "Ask “What time is it?”", "The popup shows what it heard, what it does and the answer.") {
+                    if ready { Button("Try It", action: tryIt).buttonStyle(.borderedProminent) }
+                }
+            }
+            Card(title: "Good to know") {
+                tip("checkmark.shield.fill", "It asks first before sending a message, restarting or shutting down.")
                 tip("bolt.fill", "Chain things: “open Safari and YouTube and play a random LTT video”.")
-                tip("checkmark.shield.fill", "ENTITY Voice asks before sending messages or shutting down.")
-                tip("menubar.rectangle", "Find ENTITY Voice in the menu bar. Everything is in Settings.")
+                tip("menubar.rectangle", "ENTITY Voice lives in the menu bar, with your recent commands and these settings.")
             }
-            Button {
-                next()
-            } label: {
-                Text("Set Up Permissions").frame(minWidth: 200)
-            }
-            .controlSize(.large)
-            .buttonStyle(.glassProminent)
         }
+        .task { await perms.watch() }
+    }
+
+    private func step(_ n: Int, _ title: String, _ help: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: 14) {
+            Text("\(n)")
+                .font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(Color.accentColor.gradient, in: .circle)
+                .accessibilityLabel("Step \(n)")
+            Row(title: title, help: help, control: control)
+        }
+        .frame(minHeight: 40)
     }
 
     private func tip(_ symbol: String, _ text: String) -> some View {
@@ -138,189 +354,279 @@ private struct WelcomePane: View {
 }
 
 private struct GeneralPane: View {
-    @Bindable var settings = Settings.shared
+    @Bindable private var settings = Settings.shared
     @State private var login = Settings.shared.launchAtLogin
+    @State private var spotify = Spotify.Credentials.saved
 
     var body: some View {
-        Form {
-            Section("Listening") {
-                Toggle("Hands-free: listen for “Hey Vox”", isOn: $settings.handsFree)
-                Toggle("Hear me over music (echo cancellation, uses more battery)", isOn: $settings.echoCancellation)
-                Toggle("Use the Mac’s microphone when Bluetooth headphones are connected", isOn: $settings.builtInMic)
-                    .help("Headphone mics switch the headphones into call mode: music sounds muffled and your first words get cut off.")
-                LabeledContent("Push to talk", value: "Hold ⌥ Space · tap to toggle")
+        VStack(alignment: .leading, spacing: 22) {
+            Card(title: "Listening") {
+                SwitchRow(title: "Listen for “Hey Vox”", help: "Hands-free. Talk at any time without touching the Mac.", isOn: $settings.handsFree)
+                Row(title: "Push to talk", help: "Hold the keys while you talk, or tap to start and tap again to stop.") {
+                    HStack(spacing: 4) { KeyCap(text: "⌥"); KeyCap(text: "Space") }
+                }
+                SwitchRow(title: "Hear me over music", help: "Cancels the echo from your speakers. Uses more battery while it listens.",
+                          isOn: $settings.echoCancellation)
+                SwitchRow(title: "Prefer the Mac’s microphone",
+                          help: "With Bluetooth headphones connected, music stays clear and your first words are heard.", isOn: $settings.builtInMic)
             }
-            Section("Behavior") {
-                Picker("Play music with", selection: $settings.musicService) {
-                    ForEach(Settings.MusicService.allCases) { Text($0.title).tag($0) }
+            Card(title: "Replies") {
+                Row(title: "Spoken replies", help: "What ENTITY Voice says out loud.") {
+                    Picker("Spoken replies", selection: $settings.feedback) {
+                        ForEach(Settings.Feedback.allCases) { Text($0.title).tag($0) }
+                    }
                 }
-                Picker("Spoken replies", selection: $settings.feedback) {
-                    ForEach(Settings.Feedback.allCases) { Text($0.title).tag($0) }
+                SwitchRow(title: "Sound effects", help: "Short sounds when listening starts and ends, and when a command needs attention.",
+                          isOn: $settings.soundEffects)
+            }
+            Card(title: "Music") {
+                Row(title: "Play music with", help: "Automatic uses Spotify if it is installed, otherwise YouTube.") {
+                    Picker("Play music with", selection: $settings.musicService) {
+                        ForEach(Settings.MusicService.allCases) { Text($0.title).tag($0) }
+                    }
                 }
-                Toggle("Sound effects", isOn: $settings.soundEffects)
-                Toggle("Open ENTITY Voice at login", isOn: $login)
+                Row(title: "Spotify song matching", help: spotify ? "Connected. Songs are matched with Spotify’s own search."
+                    : "Works without setup. Connect a free Spotify developer app for the most accurate matches.") {
+                    Button(spotify ? "Manage…" : "Connect…") { SettingsWindow.shared.connectSpotify() }
+                }
+            }
+            Card(title: "Privacy") {
+                SwitchRow(title: "Look up answers on the web",
+                          help: "Sends just your question to DuckDuckGo. Off: the on-device model answers alone.", isOn: $settings.webAnswers)
+                Label("Speech is always recognized on this Mac. Weather, rates and songs use the web when you ask.",
+                      systemImage: "lock.fill")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Card(title: "Startup") {
+                SwitchRow(title: "Open at login", help: "ENTITY Voice starts quietly in the menu bar.", isOn: $login)
                     .onChange(of: login) { _, v in Settings.shared.launchAtLogin = v; login = Settings.shared.launchAtLogin }
             }
-            Section("Privacy") {
-                Toggle("Look up answers on the web", isOn: $settings.webAnswers)
-                Text("Speech is always recognized on this Mac. When you ask a question, ENTITY Voice sends just the question to DuckDuckGo and answers from the results; turn this off to answer from the on-device model alone. Weather, exchange rates and song lookups also go to the web, but only when you ask for them.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Spotify") {
-                LabeledContent("Song lookup", value: !Spotify.Credentials.saved ? "Web search (no setup)" : "Spotify API ✓")
-                Text("Optional: connect a free Spotify developer app from the menu bar (Connect Spotify…) for the most accurate song matching.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
         }
-        .formStyle(.grouped)
+        // The Connect Spotify dialog has closed.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in spotify = Spotify.Credentials.saved }
     }
 }
 
 private struct VoicePane: View {
-    @Bindable var settings = Settings.shared
+    @Bindable private var settings = Settings.shared
     let speak: (String) -> Void
     private let voices = Settings.americanVoices
 
     var body: some View {
-        Form {
-            Section("Speaking voice (American English)") {
-                Picker("Voice", selection: $settings.voiceID) {
-                    Text("Best available").tag("")
-                    ForEach(voices, id: \.identifier) { v in
-                        Text(v.name + (v.quality == .premium ? " (Premium)" : v.quality == .enhanced ? " (Enhanced)" : "")).tag(v.identifier)
+        VStack(alignment: .leading, spacing: 22) {
+            Card(title: "Speaking voice") {
+                Row(title: "Voice", help: "American English voices installed on this Mac.") {
+                    Picker("Voice", selection: $settings.voiceID) {
+                        Text("Best available").tag("")
+                        ForEach(voices, id: \.identifier) { v in
+                            Text(v.name + (v.quality == .premium ? " (Premium)" : v.quality == .enhanced ? " (Enhanced)" : "")).tag(v.identifier)
+                        }
                     }
                 }
-                HStack {
-                    Text("Speed")
-                    Slider(value: $settings.speechRate, in: 0.4...0.62)
+                Row(title: "Speed") {
+                    Slider(value: $settings.speechRate, in: 0.4...0.62) { Text("Speed") } minimumValueLabel: {
+                        Image(systemName: "tortoise.fill").foregroundStyle(.secondary).accessibilityLabel("Slower")
+                    } maximumValueLabel: {
+                        Image(systemName: "hare.fill").foregroundStyle(.secondary).accessibilityLabel("Faster")
+                    }
+                    .frame(width: 260)
                 }
-                Button("Test Voice") { speak("Hi, I'm ENTITY Voice. It's \(Date().formatted(date: .omitted, time: .shortened)), and I'm ready when you are.") }
+                Row(title: "Hear it", help: "Says a short greeting with this voice and speed.") {
+                    Button("Test Voice", systemImage: "play.fill") {
+                        speak("Hi, I'm ENTITY Voice. It's \(Date().formatted(date: .omitted, time: .shortened)), and I'm ready when you are.")
+                    }
+                    .labelStyle(.titleAndIcon)
+                }
             }
-            if !settings.hasHighQualityVoice {
-                Section {
-                    Label("Get a natural-sounding voice", systemImage: "sparkles").font(.headline)
-                    Text("Only basic American voices are installed. For a much more natural voice, download “Ava (Premium)” or “Zoe (Premium)”: System Settings → Accessibility → Read & Speak → System Voice → Manage Voices → English (United States). Then pick it here.")
-                        .font(.callout).foregroundStyle(.secondary)
+            if !voices.contains(where: { $0.quality != .default }) {
+                Card(title: "Get a natural-sounding voice", symbol: "sparkles") {
+                    Text("macOS offers free Premium voices that sound far more natural, such as Ava and Zoe.")
+                    path(1, "Open Read & Speak, then System Voice, then Manage Voices.")
+                    path(2, "Choose English (United States) and download “Ava (Premium)” or “Zoe (Premium)”.")
+                    path(3, "Come back here and pick it as the voice.")
                     Button("Open Read & Speak Settings") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
                     }
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func path(_ n: Int, _ text: String) -> some View {
+        Label { Text(text) } icon: { Image(systemName: "\(n).circle.fill").foregroundStyle(.tint) }
+    }
+}
+
+private struct AllowedLabel: View {
+    var body: some View {
+        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green).labelStyle(.titleAndIcon)
     }
 }
 
 private struct PermissionsPane: View {
     let tryIt: () -> Void
-    @State private var perms = Permissions.shared
-    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-
-    private var ready: Bool { perms.states[.microphone] == .granted && perms.states[.accessibility] == .granted }
+    private let perms = Permissions.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Permissions").font(.largeTitle.bold())
-            Text("ENTITY Voice needs the first two to work. The rest unlock more commands. Your voice never leaves your Mac; only web lookups you ask for go out (questions, weather, songs, exchange rates).")
-                .foregroundStyle(.secondary)
-            if ready {
-                HStack(spacing: 14) {
-                    Image(systemName: "checkmark.seal.fill").font(.title).foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("You're all set").font(.headline)
-                        Text("Hold ⌥ Space and say “What time is it?”").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Try It", action: tryIt).buttonStyle(.glassProminent).controlSize(.large)
+        VStack(alignment: .leading, spacing: 22) {
+            next
+            Card(title: "Required") { ForEach(Permissions.Kind.allCases.filter(\.required)) { row($0) } }
+            Card(title: "Optional, for more commands") { ForEach(Permissions.Kind.allCases.filter { !$0.required }) { row($0) } }
+            Label("Your voice stays on this Mac. Only the lookups you ask for go to the web.",
+                  systemImage: "lock.fill")
+                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 4)
+        }
+        .animation(.smooth(duration: 0.3), value: perms.states)
+        .task { await perms.watch() }
+    }
+
+    /// The one thing to do now.
+    private var next: some View {
+        let step = perms.missing.first
+        return HStack(spacing: 14) {
+            Image(systemName: !perms.checked ? "ellipsis.circle.fill" : step == nil ? "checkmark.seal.fill" : "arrow.right.circle.fill")
+                .font(.system(size: 28)).foregroundStyle(!perms.checked ? .secondary : step == nil ? Color.green : .accentColor)
+                .accessibilityHidden(true)
+            if !perms.checked {
+                Text("Checking permissions…").font(.headline)
+                Spacer()
+            } else if let step {
+                Row(title: "Next: allow \(step.title)", help: step == .microphone ? "ENTITY Voice listens only for “Hey Vox” and your commands."
+                    : "Turn on ENTITY Voice in the list that opens.") {
+                    Button(perms.button(step)) { Task { await perms.request(step) } }.buttonStyle(.borderedProminent).controlSize(.large)
                 }
-                .padding(14)
-                .glassEffect(.regular.tint(.green.opacity(0.12)), in: .rect(cornerRadius: 16))
-                .transition(.scale(scale: 0.95).combined(with: .opacity))
-            }
-            ForEach(Permissions.Kind.allCases) { kind in
-                row(kind)
+            } else {
+                Row(title: "You're all set", help: "Hold ⌥ Space and say “What time is it?”") {
+                    Button("Try It", action: tryIt).buttonStyle(.borderedProminent).controlSize(.large)
+                }
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: ready)
-        .task { await perms.refresh() }
-        .onReceive(timer) { _ in Task { await perms.refresh() } }
+        .padding(14)
+        .frame(minHeight: 64)
+        .modifier(CardGlass(tint: perms.checked ? (step == nil ? Color.green : .accentColor).opacity(0.14) : nil))
     }
 
     private func row(_ kind: Permissions.Kind) -> some View {
-        let state = perms.states[kind] ?? .unknown
-        return HStack(spacing: 14) {
-            Image(systemName: kind.symbol)
-                .font(.title3).foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(kind.required ? Color.accentColor : Color.gray))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(kind.title + (kind.required ? "  · Required" : "")).font(.headline)
-                Text(kind.why).font(.callout).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if state == .granted {
-                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green).labelStyle(.titleAndIcon)
-            } else {
-                Button(state == .denied ? "Open Settings" : "Allow") { Task { await perms.request(kind) } }
-                    .buttonStyle(.glass)
+        HStack(spacing: 14) {
+            SymbolTile(symbol: kind.symbol, color: kind.required ? .accentColor : .gray)
+            Row(title: kind.title, help: kind.why) {
+                switch perms.states[kind] {
+                case nil: Text("Checking…").foregroundStyle(.secondary)
+                case .granted: AllowedLabel()
+                default: Button(perms.button(kind)) { Task { await perms.request(kind) } }.accessibilityLabel("\(perms.button(kind)): \(kind.title)")
+                }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary.opacity(0.5)))
     }
 }
 
-private struct CommandsPane: View {
-    @State private var query = ""
-    static let catalog: [(String, String, [String])] = [
-        ("Apps & web", "square.grid.2x2.fill", ["Open Safari and YouTube", "Quit Spotify", "Switch to Notes", "Go to github.com",
-                                                "Search best laptops under 1 lakh", "Search cats on YouTube", "New tab · Close tab · Go back"]),
-        ("Music & video", "music.note", ["Play Kesariya", "Play Arijit Singh on Spotify", "Open YouTube and play a random LTT video",
-                                         "Watch the latest MKBHD video", "Play lofi beats on Apple Music", "Pause · Next song · What's playing?"]),
-        ("Typing & text", "character.cursor.ibeam", ["Open Notes and type hello world… stop typing", "Summarize this", "Translate this to Hindi",
-                                                    "Make this more formal", "Fix grammar", "Summarize this page", "Read my clipboard"]),
-        ("Messages", "message.fill", ["Message Rahul saying I'm on my way", "WhatsApp Mom that I reached", "Email Priya about the report saying it's done"]),
-        ("Time & plans", "calendar", ["Set a timer for 10 minutes", "Set an alarm for 7 AM", "Remind me to call Mom tomorrow at 9",
-                                      "What's on my calendar today?", "Add meeting with Rahul tomorrow at 5", "Make a note buy milk"]),
-        ("Answers", "sparkles", ["What's the weather?", "Will it rain tomorrow?", "What's 18 percent of 2400?", "Convert 100 dollars to rupees",
-                                 "Who won the 2011 World Cup?", "Directions to the airport", "Coffee shops near me", "Flip a coin"]),
-        ("Mac", "desktopcomputer", ["Volume 40 · Brightness 70", "Turn off Wi-Fi", "Dark mode", "Take a screenshot", "Maximize · Tile left",
-                                    "Open downloads · Open Bluetooth settings", "Open file resume", "Run shortcut Good Morning", "Lock screen · Restart"]),
-    ]
+struct CommandsPane: View {
+    @State private var query: String
+
+    /// `query` only seeds the search field.
+    init(query: String = "") { _query = State(initialValue: query) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("What can I say?").font(.largeTitle.bold())
-            Text("Start with “Hey Vox” (or hold ⌥ Space). Join commands with “and”. Anything else is understood by the on-device model.")
-                .foregroundStyle(.secondary)
-            TextField("Search commands", text: $query).textFieldStyle(.roundedBorder)
-            ForEach(Self.catalog, id: \.0) { group in
-                let items = group.2.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
-                if !items.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label(group.0, systemImage: group.1).font(.headline)
-                        ForEach(items, id: \.self) { Text("“\($0)”").foregroundStyle(.secondary) }
+        let groups = CommandGroup.matching(query)
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Start with “Hey Vox”, or hold ⌥ Space. Join commands with “and”. These are examples: use your own words, and the on-device model works out the rest.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Search commands", text: $query).textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                     }
-                    .padding(.bottom, 4)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .glassEffect(.regular, in: .capsule)
+            }
+            if groups.isEmpty {
+                ContentUnavailableView {
+                    Label("No example with “\(query)”", systemImage: "text.magnifyingglass")
+                } description: {
+                    Text("Say it anyway: ENTITY Voice understands far more than these examples.")
+                }
+                .frame(maxWidth: .infinity, minHeight: 260)
+            }
+            ForEach(groups) { group in
+                Card(title: group.title, symbol: group.symbol) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 16, alignment: .leading)], alignment: .leading, spacing: 9) {
+                        ForEach(group.phrases, id: \.self) { Text("“\($0)”").lineLimit(1).textSelection(.enabled) }
+                    }
+                    .padding(.vertical, 2)
                 }
             }
+        }
+    }
+}
+
+/// What the "What Can I Say?" page shows. `Vox --self-test` checks that every phrase is a command.
+struct CommandGroup: Identifiable {
+    let title: String, symbol: String
+    var phrases: [String]
+    var id: String { title }
+
+    static let all = [
+        CommandGroup(title: "Apps and web", symbol: "square.grid.2x2.fill", phrases: [
+            "Open Safari and YouTube", "Quit Spotify", "Switch to Notes", "Go to github.com", "Search best laptops under 1 lakh",
+            "Search cats on YouTube", "New tab", "Close tab", "Go back", "Scroll down"]),
+        CommandGroup(title: "Music and video", symbol: "music.note", phrases: [
+            "Play Kesariya", "Play Arijit Singh on Spotify", "Play a random LTT video", "Watch the latest MKBHD video",
+            "Play lofi beats on Apple Music", "Pause", "Next song", "What's playing?"]),
+        CommandGroup(title: "Typing and text", symbol: "character.cursor.ibeam", phrases: [
+            "Type hello world, stop typing", "Fix grammar", "Make this more formal", "Translate this to Hindi", "Summarize this",
+            "Summarize this page", "Read my clipboard"]),
+        CommandGroup(title: "Messages", symbol: "message.fill", phrases: [
+            "Message Rahul saying I'm on my way", "WhatsApp Mom that I reached", "Email Priya saying it's done", "Send it"]),
+        CommandGroup(title: "Time and plans", symbol: "calendar", phrases: [
+            "Set a timer for 10 minutes", "Set an alarm for 7 AM", "How much time is left?", "Remind me to call Mom tomorrow at 9",
+            "What's on my calendar today?", "Add meeting with Rahul at 5", "Make a note buy milk"]),
+        CommandGroup(title: "Answers", symbol: "sparkles", phrases: [
+            "What's the weather?", "Will it rain tomorrow?", "What's 18 percent of 2400?", "Convert 100 dollars to rupees",
+            "Who won the 2011 World Cup?", "Directions to the airport", "Coffee shops near me", "Flip a coin"]),
+        CommandGroup(title: "Your Mac", symbol: "desktopcomputer", phrases: [
+            "Set volume to 40", "Set brightness to 70", "Turn off Wi-Fi", "Dark mode", "Take a screenshot", "Maximize", "Tile left",
+            "Open downloads", "Open file resume", "Run shortcut Good Morning", "Lock screen", "Restart"]),
+    ]
+
+    /// Groups whose name matches, whole; otherwise only the phrases that match.
+    static func matching(_ query: String) -> [CommandGroup] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return all }
+        return all.compactMap { group in
+            if group.title.localizedCaseInsensitiveContains(q) { return group }
+            var hit = group
+            hit.phrases = group.phrases.filter { $0.localizedCaseInsensitiveContains(q) }
+            return hit.phrases.isEmpty ? nil : hit
         }
     }
 }
 
 private struct AboutPane: View {
-    private var version: String {
+    static var version: String {
         let info = Bundle.main.infoDictionary
-        return "Version \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            MarkTile(size: 128)
-            Text("ENTITY Voice").font(.system(size: 30, weight: .bold, design: .rounded))
-            Text(version).foregroundStyle(.secondary).textSelection(.enabled)
-            Text("On-device voice control for your Mac. Speech recognition (Apple SpeechAnalyzer) and the language model (Apple Intelligence) run on this Mac, so your voice stays here. Questions can be looked up on DuckDuckGo (Settings → General → Privacy).")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 440)
+        VStack(spacing: 22) {
+            VStack(spacing: 8) {
+                MarkTile(size: 112).padding(.bottom, 6)
+                Text("ENTITY Voice").font(.system(size: 28, weight: .bold, design: .rounded))
+                Text("Version \(Self.version)").foregroundStyle(.secondary).textSelection(.enabled)
+                Text("On-device voice control for your Mac.").font(.title3).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 10)
+            Card {
+                fact("waveform", "Speech", "Recognized on this Mac by Apple SpeechAnalyzer. Your voice stays here.")
+                fact("sparkles", "Understanding", "Clear commands run by rule. Anything else goes to the Apple Intelligence model on this Mac.")
+                fact("globe", "Web", "Only what you ask for: answers (DuckDuckGo), weather, songs and exchange rates.")
+            }
             HStack(spacing: 10) {
                 Link(destination: URL(string: "https://github.com/kkjjkamal123/ENTITY-Voice")!) {
                     Label("Website", systemImage: "globe")
@@ -330,10 +636,15 @@ private struct AboutPane: View {
                 }
             }
             .buttonStyle(.glass)
-            Text("© 2026 ENTITY").font(.caption).foregroundStyle(.tertiary)
+            Text("© 2026 ENTITY").font(.caption).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 30)
+    }
+
+    private func fact(_ symbol: String, _ title: String, _ text: String) -> some View {
+        HStack(spacing: 14) {
+            SymbolTile(symbol: symbol, color: .accentColor)
+            Row(title: title, help: text) { EmptyView() }
+        }
     }
 }
 

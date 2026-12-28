@@ -93,8 +93,6 @@ final class Settings {
     var voice: AVSpeechSynthesisVoice? {
         AVSpeechSynthesisVoice(identifier: voiceID) ?? Self.americanVoices.first ?? AVSpeechSynthesisVoice(language: "en-US")
     }
-
-    var hasHighQualityVoice: Bool { Self.americanVoices.contains { $0.quality != .default } }
 }
 
 /// Status and requests for every permission Vox can use.
@@ -147,13 +145,36 @@ final class Permissions {
     enum State { case granted, denied, unknown }
 
     private(set) var states: [Kind: State] = [:]
+    #if VOX_DEV
+    /// Shown instead of the real states (snapshots).
+    @ObservationIgnored var frozen: [Kind: State]? { didSet { states = frozen ?? [:] } }
+    #endif
+    /// The first check has come back.
+    var checked: Bool { !states.isEmpty }
+    /// Required permissions still to allow, in order.
+    var missing: [Kind] { Kind.allCases.filter { $0.required && states[$0] != .granted } }
+
+    /// What the button for a permission that isn't allowed does: ask, or open System Settings where it was refused.
+    func button(_ kind: Kind) -> String { states[kind] == .denied ? "Open Settings" : "Allow" }
+
+    /// Keeps `states` current while a page that shows them is open (changes are made in System Settings).
+    func watch() async {
+        while !Task.isCancelled {
+            await refresh()
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
     private let locationManager = CLLocationManager()
 
-    /// The Permissions page refreshes every 2 s, and one refresh can take longer than that (each Automation check
+    /// The pages refresh every 2 s, and one refresh can take longer than that (each Automation check
     /// may wait up to a second on macOS), so overlapping ones are skipped rather than piling up.
     private var refreshing = false
 
     func refresh() async {
+        #if VOX_DEV
+        if let frozen { states = frozen; return }
+        #endif
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
@@ -181,7 +202,7 @@ final class Permissions {
         }
         let n = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         s[.notifications] = n == .authorized || n == .provisional ? .granted : n == .notDetermined ? .unknown : .denied
-        states = s
+        if states != s { states = s }
     }
 
     func request(_ kind: Kind) async {
