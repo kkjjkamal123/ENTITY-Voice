@@ -103,6 +103,8 @@ final class Schedule {
         let fire: Date
         let label: String
         let isTimer: Bool
+        /// "10 minutes" as in "your 10-minute timer".
+        var timerName: String { label.replacing(#/^(\d+) (second|minute|hour)s?$/#) { "\($0.1)-\($0.2)" } }
     }
 
     private(set) var alarms: [Alarm] = []
@@ -152,7 +154,7 @@ final class Schedule {
         let h = s / 3600, m = s % 3600 / 60, r = s % 60
         func unit(_ n: Int, _ w: String) -> String { "\(n) \(w)\(n == 1 ? "" : "s")" }
         let parts = [h > 0 ? unit(h, "hour") : nil, m > 0 ? unit(m, "minute") : nil, r > 0 || s == 0 ? unit(r, "second") : nil].compactMap { $0 }
-        return parts.joined(separator: " and ") + " left on your \(t.label) timer."
+        return parts.joined(separator: " and ") + " left on your \(t.timerName) timer."
     }
 
     private func arm(_ a: Alarm) {
@@ -169,7 +171,7 @@ final class Schedule {
             onFire(a)
             let n = UNMutableNotificationContent()
             n.title = a.isTimer ? "Timer done" : "Alarm"
-            n.body = a.isTimer ? "Your \(a.label) timer is done." : "It's \(a.label)."
+            n.body = a.isTimer ? "Your \(a.timerName) timer is done." : "It's \(a.label)."
             n.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: a.id.uuidString, content: n, trigger: nil))
         }

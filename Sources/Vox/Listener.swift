@@ -88,6 +88,11 @@ final class Listener: @unchecked Sendable {
     /// Bumped on every start, so callbacks from an older session can't touch the current one.
     private var generation = 0
     private var stopping: Task<Void, Never>?
+    /// How often `stop` was called: a start that sees this change while it waits was closed by the user.
+    private var stops = 0
+    /// A ⌥Space session is waiting for the one before it to close.
+    private var waitingAtStop: Int?
+    var waiting: Bool { waitingAtStop == stops }
 
     // Touched only on the audio tap's thread.
     private var preroll: [AVAudioPCMBuffer] = []
@@ -168,24 +173,43 @@ final class Listener: @unchecked Sendable {
     }
 
     @MainActor
-    func start(continuous: Bool = false) async throws {
-        if let s = stopping { await s.value }      // the previous session must be fully closed first
+    func start(continuous: Bool = false, shouldStart: () -> Bool = { true }, onStarting: () -> Void = {}) async throws {
+        let stopsBefore = stops
+        if let s = stopping {      // the previous session must be fully closed first
+            if !continuous { waitingAtStop = stopsBefore }
+            await s.value
+        }
+        guard stops == stopsBefore else { throw CancellationError() }
+        if !continuous { waitingAtStop = nil }
+        // The hotkey may already have claimed the mic by the time a hands-free start resumes.
+        guard !(continuous && waiting), !running || self.continuous == continuous, shouldStart() else {
+            throw CancellationError()
+        }
         guard !running else { return }
         running = true
         self.continuous = continuous
         generation &+= 1
         let gen = generation
+        onStarting()
         do {
-            try await begin(gen)
-        } catch {
-            // Leave nothing half-open: a listener stuck at "running" could never be restarted.
-            if generation == gen {
-                if running { teardown() }
-                resultsTask?.cancel(); resultsTask = nil
-                analyzer = nil
+            if let testMicrophone {
+                capture = testMicrophone
+                try await openCapture(testMicrophone, generation: gen)
+            } else {
+                try await begin(gen)
             }
+        } catch {
+            guard generation == gen, running else { throw CancellationError() }
+            await stop(finalize: false)
             throw error
         }
+    }
+
+    @MainActor
+    private func openCapture(_ capture: any Microphone, generation gen: Int) async throws {
+        await capture.start()
+        guard generation == gen, running else { throw CancellationError() }
+        guard capture.isRunning else { throw NSError(domain: "Vox", code: 2, userInfo: [NSLocalizedDescriptionKey: "The microphone didn't start"]) }
     }
 
     @MainActor
@@ -210,7 +234,7 @@ final class Listener: @unchecked Sendable {
         }
         // The format is only known once the capture or engine exists; buffers are handled further down.
         let sink = BufferSink()
-        if let c = testMicrophone ?? builtIn.flatMap({ MicCapture(device: $0, onBuffer: { @Sendable in sink.handle?($0) }) }) {
+        if let c = builtIn.flatMap({ MicCapture(device: $0, onBuffer: { @Sendable in sink.handle?($0) }) }) {
             capture = c
             micFormat = c.format
             c.onError = { [weak self] in
@@ -219,14 +243,14 @@ final class Listener: @unchecked Sendable {
                     self.onConfigChange()
                 }
             }
-            diagnostics = "using \(builtIn?.localizedName ?? "a test microphone") (default input is Bluetooth)"
+            diagnostics = "using \(builtIn?.localizedName ?? "the built-in microphone") (default input is Bluetooth)"
         } else {
             audio = AVAudioEngine()
             configureVoiceProcessing()
             micFormat = audio.inputNode.outputFormat(forBus: 0)
             diagnostics = "using the default input"
         }
-        if testMicrophone == nil, let id = capture != nil ? AudioDevices.builtInInput() : AudioDevices.defaultInput(), !voiceProcessing {
+        if let id = capture != nil ? AudioDevices.builtInInput() : AudioDevices.defaultInput(), !voiceProcessing {
             AudioDevices.useLargeBuffers(id)
         }
         diagnostics += ", format: \(micFormat)"
@@ -267,13 +291,14 @@ final class Listener: @unchecked Sendable {
             } catch {
                 NSLog("Vox: recognizer stopped: \(error)")
             }
-            await MainActor.run {
-                guard let self, self.generation == gen else { return }
-                // The recognizer ended on its own (an error, the model being unloaded): close the mic too,
-                // so the app sees a stopped listener and can start a fresh one.
-                if self.running { self.teardown(); self.analyzer = nil }
-                self.onEnded(self.state.withLock { $0.finalText })
+            guard let self, self.generation == gen else { return }
+            // An analyzer that shuts down on its own must release the mic before we restart.
+            if self.running {
+                self.resultsTask = nil  // stop must not wait for the task that called it
+                await self.stop(finalize: false)
+                guard self.generation == gen else { return }
             }
+            self.onEnded(self.state.withLock { $0.finalText })
         }
 
         // The buffer handler runs on the audio thread: it reads only these copies, never the main-actor properties
@@ -299,10 +324,7 @@ final class Listener: @unchecked Sendable {
             self.checkSilence(gen, continuous: isContinuous, silenceTimeout: silenceTimeout)
         }
         if let capture {
-            await capture.start()
-            // Closed again while it was opening (a quick double ⌥Space): a stopped mic then is no fault of the mic.
-            try stillCurrent()
-            guard capture.isRunning else { throw NSError(domain: "Vox", code: 2, userInfo: [NSLocalizedDescriptionKey: "The microphone didn't start"]) }
+            try await openCapture(capture, generation: gen)
         } else {
             // ~100 ms buffers: small enough for low latency, large enough to keep wakeups rare.
             let bufferSize = AVAudioFrameCount(micFormat.sampleRate / 10)
@@ -314,6 +336,7 @@ final class Listener: @unchecked Sendable {
         try stillCurrent()
         analyzing = true
         try await analyzer.start(inputSequence: stream)
+        try stillCurrent()
     }
 
     /// How much audio the volume gate let through, and the current noise floor (for the listen test).
@@ -401,9 +424,10 @@ final class Listener: @unchecked Sendable {
     }
 
     @MainActor
-    private func teardown() {
+    private func teardown() -> (any Microphone)? {
         running = false
-        if let capture { capture.stop(); self.capture = nil }
+        let microphone = capture
+        capture = nil
         if tapInstalled {
             audio.inputNode.removeTap(onBus: 0)
             audio.stop()
@@ -411,18 +435,22 @@ final class Listener: @unchecked Sendable {
         }
         input?.finish()
         input = nil
+        return microphone
     }
 
     /// Closes the mic and lets the recognizer deliver its last words (then `onEnded`). Never hangs: if the
     /// recognizer doesn't finish within 3 s it is cancelled, so the next start can't be blocked forever.
     @MainActor
-    func stop() async {
+    func stop(finalize: Bool = true) async {
+        stops &+= 1
         guard running else { await stopping?.value; return }
-        teardown()
+        let microphone = teardown()
         let analyzer = self.analyzer, results = resultsTask, started = analyzing
         self.analyzer = nil
         resultsTask = nil
+        analyzing = false
         let t = Task { @MainActor in
+            await microphone?.stop()
             let watchdog = Task {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled else { return }
@@ -430,7 +458,7 @@ final class Listener: @unchecked Sendable {
                 await analyzer?.cancelAndFinishNow()
                 results?.cancel()
             }
-            if started { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
+            if started && finalize { try? await analyzer?.finalizeAndFinishThroughEndOfInput() }
             else { await analyzer?.cancelAndFinishNow() }
             await results?.value
             watchdog.cancel()

@@ -167,7 +167,7 @@ enum Snapshots {
             ("failure", popup("Open file budget") { $0.did(.openFile("budget"), .failed("I couldn't find a file called budget.")) }),
             ("offline", popup("What's the weather") { $0.did(.weather(place: nil, dayOffset: 0, rain: false), .failed(Executor.offlineText)) }),
             ("no-microphone", popup("") { $0.note("No microphone is available. Connect one or check Sound settings.", symbol: "mic.slash.fill") }),
-            ("timer", popup("") { $0.answer = "⏰ Your 10 minutes timer is done."; $0.phase = .done }),
+            ("timer", popup("") { $0.answer = "Your 10-minute timer is done."; $0.phase = .done }),
             ("long", popup("Open Notes and then summarize this page and remind me to send the summary to the whole team tomorrow at nine in the morning before the weekly review call") {
                 $0.did(.reminder("send the summary to the whole team tomorrow at nine in the morning before the weekly review call", inSeconds: nil), .done)
                 $0.did(.text(.summarize, source: .page), .info("""

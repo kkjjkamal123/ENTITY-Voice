@@ -37,16 +37,17 @@ enum TextTools {
         }
     }
 
-    /// The current selection, or nil if nothing is selected.
+    /// The current selection as it is, with any blank space around it, or nil if nothing is selected.
     static func selectedText() async -> String? {
         let pb = NSPasteboard.general
         let saved = snapshot(pb)
         let before = pb.changeCount
         Keyboard.press(Key.Combo(key: Key.code["c"]!, mods: .cmd))
         for _ in 0..<12 where pb.changeCount == before { try? await Task.sleep(for: .milliseconds(40)) }
-        let text = pb.changeCount != before ? pb.string(forType: .string) : nil
+        guard pb.changeCount != before else { return nil }
+        let text = pb.string(forType: .string)
         restore(pb, saved)
-        return text?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        return text?.contains { !$0.isWhitespace } == true ? text : nil
     }
 
     /// The whole page or document in the front window (select all + copy).
@@ -90,23 +91,45 @@ enum TextTools {
             a.app == b.app && a.window == b.window && a.field == b.field
                 && a.selection?.location == b.selection?.location && a.selection?.length == b.selection?.length
         }
+
+        /// Copying can make an app expose more of its accessibility tree.
+        func matchesKnownLocation(_ current: Place?) -> Bool {
+            guard let current, app == current.app, window == nil || window == current.window else { return false }
+            guard let selection else { return true }
+            return field == current.field && selection.location == current.selection?.location
+                && selection.length == current.selection?.length
+        }
     }
 
-    /// Puts `text` over the selection it was made from. If the user has moved on to another app, window or place in
-    /// the text since `start`, nothing is pasted: the text is left on the clipboard. True if it was pasted.
-    static func replaceSelection(at start: Place?, with text: String, now: Place? = .current(), on pb: NSPasteboard = .general) async -> Bool {
-        guard let start, start == now else {
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            return false
-        }
+    /// `text` with the blank space `original` had around it: a selected paragraph often ends in a line break, and
+    /// losing that would join it to the next one.
+    static func spaced(_ text: String, like original: String) -> String {
+        original.prefix(while: \.isWhitespace) + text + String(original.reversed().prefix(while: \.isWhitespace).reversed())
+    }
+
+    enum Replacement { case pasted, copied, clipboardUnavailable }
+
+    /// Puts `text` over the selection it was made from (`original`), or leaves it on the clipboard if the selection changed.
+    static func replaceSelection(_ original: String, at start: Place?, with text: String,
+                                 current: () -> Place? = Place.current, copy: () async -> String? = selectedText,
+                                 paste: () -> Void = { Keyboard.press(Key.Combo(key: Key.code["v"]!, mods: .cmd)) },
+                                 on pb: NSPasteboard = .general) async -> Replacement {
+        var stayed = start != nil && start == current()
+        // A matching range can contain new text. Some apps expose no range at all.
+        if stayed { stayed = await copy() == original && start == current() }
+        let replacement = spaced(text, like: original)
         let saved = snapshot(pb)
         pb.clearContents()
-        pb.setString(text, forType: .string)
-        Keyboard.press(Key.Combo(key: Key.code["v"]!, mods: .cmd))
+        guard pb.setString(replacement, forType: .string) else {
+            restore(pb, saved)
+            return .clipboardUnavailable
+        }
+        guard stayed else { return .copied }
+        let written = pb.changeCount
+        paste()
         try? await Task.sleep(for: .milliseconds(250))
-        restore(pb, saved)
-        return true
+        if pb.changeCount == written { restore(pb, saved) }
+        return .pasted
     }
 
     static func clipboard() -> String? { NSPasteboard.general.string(forType: .string)?.nilIfEmpty }

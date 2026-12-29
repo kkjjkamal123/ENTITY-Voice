@@ -58,6 +58,11 @@ flip a coin|Flip a coin
 what's the date|Date
 yes|Yes
 send it|Send
+don't send it|No
+don’t -- send it|No
+don't send -- it|No
+do -- not -- send it|No
+no, don't send it|No|No
 # Play/pause go to the app that is playing, never the media key that launches Apple Music.
 pause|Pause
 stop the music|Pause

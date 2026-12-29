@@ -141,8 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
         Schedule.shared.onFire = { [weak self] alarm in
             guard let self else { return }
-            let text = alarm.isTimer ? "Your \(alarm.label) timer is done." : "It's \(alarm.label). This is your alarm."
-            hud.answer("⏰ " + text)
+            let text = alarm.isTimer ? "Your \(alarm.timerName) timer is done." : "It's \(alarm.label). This is your alarm."
+            hud.answer(text)
             for i in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.2) { NSSound(named: "Glass")?.play() } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { self.executor.speak(text) }
         }
@@ -327,9 +327,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 startedByPress = true
                 wake(at: (lastFinal + " " + lastVolatile).split(whereSeparator: \.isWhitespace).count)
             }
-        } else if listener.running {
+        } else if listener.running || listener.waiting {
             startedByPress = false
-            Task { await listener.stop() }
+            Task.immediate { await listener.stop() }
         } else {
             startedByPress = true
             startSession()
@@ -340,7 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func hotkeyUp(at time: TimeInterval) {
         guard startedByPress, Hotkey.held(from: pressedAt, to: time) else { return }
         startedByPress = false
-        if listener.continuous { endCommand() } else { Task { await listener.stop() } }
+        if listener.waiting || !listener.continuous { Task.immediate { await listener.stop() } } else { endCommand() }
     }
 
     // MARK: Listener lifecycle
@@ -348,11 +348,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// Start or stop the always-on listener to match settings and screen state.
     private func syncHandsFree() {
         refreshIcon()
-        if shouldRunHandsFree && !listener.running {
+        if shouldRunHandsFree && !listener.running && !listener.waiting {
             restartWork?.cancel(); restartWork = nil
             Task {
                 do {
-                    try await listener.start(continuous: true)
+                    try await listener.start(continuous: true, shouldStart: { shouldRunHandsFree })
                     handsFreeSince = Date()
                 } catch is CancellationError {
                 } catch {
@@ -362,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 refreshIcon()
             }
         } else if !shouldRunHandsFree && listener.running && listener.continuous {
-            Task { await listener.stop() }
+            Task.immediate { await listener.stop() }
         }
     }
 
@@ -398,22 +398,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         guard ready else { flash("Getting speech recognition ready. One moment…", symbol: "hourglass"); return }
         executor.stopSpeaking()
-        stream.reset()
-        hud.show()
-        hud.setListening(true)
-        if chime, settings.soundEffects { NSSound(named: "Tink")?.play() }
-        Task {
-            do { try await listener.start() } catch is CancellationError {
+        // Immediate: a second ⌥Space already in line must find the listener opening, and close it.
+        Task.immediate {
+            defer { syncHandsFree() }      // a session that never opened hands back to "Hey Vox" too
+            var began = false
+            do {
+                try await listener.start(onStarting: {
+                    began = true
+                    stream.reset()
+                    hud.show(reset: chime)
+                    hud.setListening(true)
+                    if chime, settings.soundEffects { NSSound(named: "Tink")?.play() }
+                })
+            } catch is CancellationError {
                 // Tapped again while the mic was still opening: just close the popup.
+                guard began, !listener.running, !listener.waiting else { return }
                 hud.setListening(false)
                 hud.hide()
             } catch {
+                guard !listener.running, !listener.waiting else { return }
                 NSLog("Vox: start failed: \(error)")
-                hud.note("No microphone is available. Connect one or check Sound settings.", symbol: "mic.slash.fill")
                 hud.setListening(false)
+                hud.note("No microphone is available. Connect one or check Sound settings.", symbol: "mic.slash.fill")
                 hud.hide(after: 3)
             }
-            refreshIcon()
         }
     }
 
@@ -465,7 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if !alarms.isEmpty {
             menu.addItem(.sectionHeader(title: "Timers and Alarms"))
             for a in alarms {
-                let when = a.isTimer ? "\(a.label) timer · ends \(a.fire.formatted(date: .omitted, time: .shortened))"
+                let when = a.isTimer ? "\(a.timerName) timer · ends \(a.fire.formatted(date: .omitted, time: .shortened))"
                     : "Alarm · \(Schedule.spoken(a.fire))"
                 let sub = NSMenu()
                 let cancel = NSMenuItem(title: "Cancel", action: #selector(cancelAlarm(_:)), keyEquivalent: "")

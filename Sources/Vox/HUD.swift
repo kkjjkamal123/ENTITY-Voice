@@ -30,8 +30,8 @@ final class HUD {
         panel.contentView = host
     }
 
-    func show() {
-        model.clear()
+    func show(reset: Bool = true) {
+        if reset { model.clear() }
         reveal()
     }
 
@@ -256,7 +256,7 @@ private struct HUDCard: View {
                     ForEach(model.steps) { step in StepRow(step: step).transition(.opacity) }
                 }
                 .padding(.vertical, 4)
-                .background(.primary.opacity(0.07), in: .rect(cornerRadius: 14))
+                .background(Wash(), in: .rect(cornerRadius: 14))
             }
             if let answer = model.answer {
                 AnswerText(answer: answer, hint: model.hint).transition(.opacity)
@@ -302,7 +302,7 @@ private struct HeardText: View {
                 Text(title)
                 if model.phase == .listening, model.answer == nil {
                     Text("Try “open Safari” or “set a timer for 10 minutes”")
-                        .font(.system(size: 13, design: .rounded)).foregroundStyle(.primary.opacity(0.7))
+                        .font(.system(size: 13, design: .rounded)).foregroundStyle(Color.quiet)
                 }
             } else {
                 Text("\(Text(final)) \(Text(volatile).foregroundStyle(.primary.opacity(0.6)))")
@@ -336,23 +336,26 @@ private struct StepRow: View {
             }
             .frame(width: 18, height: 18)
             .accessibilityHidden(true)
-            Text(step.text).font(.system(size: 13, weight: .medium, design: .rounded)).lineLimit(1)
+            Text(step.text).font(.system(size: 13, weight: .medium, design: .rounded))
+                // A problem is read to its end ("Didn't understand: …"); an action is named in one line.
+                .lineLimit(step.failed ? 2 : 1).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Group {
                 switch step.state {
                 case .running: ProgressView().controlSize(.mini).accessibilityLabel("Running")
-                case .done: Image(systemName: "checkmark").foregroundStyle(.green).accessibilityLabel("Done")
+                case .done: Image(systemName: "checkmark").foregroundStyle(Color.good).accessibilityLabel("Done")
                 case .asking: Image(systemName: "questionmark").accessibilityLabel("Waiting for your answer")
                 case .stopped: Image(systemName: "xmark").accessibilityLabel("Cancelled")
-                case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Needs attention")
-                case .offline: Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityLabel("Offline")
+                case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.attention).accessibilityLabel("Needs attention")
+                case .offline: Image(systemName: "wifi.slash").foregroundStyle(Color.attention).accessibilityLabel("Offline")
                 }
             }
             .font(.system(size: 12, weight: .bold))
             .frame(width: 18, height: 18)
         }
         .padding(.horizontal, 10)
-        .frame(height: 26)
+        .padding(.vertical, 3)
+        .frame(minHeight: 26)
         .accessibilityElement(children: .combine)
     }
 }
@@ -375,11 +378,18 @@ private struct AnswerText: View {
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(.primary.opacity(0.12), in: .capsule)
+                    .background(Wash(), in: .capsule)
             }
         }
         .padding(.horizontal, 2)
         .padding(.bottom, 2)
+    }
+}
+
+/// The fill of a group on the popup. Plain black or white: glass thins `.primary` out until the group can't be seen.
+private struct Wash: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        (environment.colorScheme == .dark ? Color.white : .black).opacity(0.08)
     }
 }
 

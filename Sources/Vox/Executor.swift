@@ -24,12 +24,14 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     var onSpeaking: (Bool) -> Void = { _ in }
 
     private let brain: Brain
+    private let findContact: (String) async -> Messaging.Person?
     private let settings = Settings.shared
     private var tail: Task<Void, Never>?
     private var browser: AppIndex.App?          // the browser most recently opened by voice
     private var justOpened: String?             // bundle id opened by the previous action
     private var lastYouTubeHome: Date?          // when "open youtube" last opened the homepage
     var pending: (prompt: String, run: () async -> Outcome, expires: Date)?
+    private var ignoreSendUntil: ContinuousClock.Instant?
     /// A question is waiting for a "yes" or "no".
     var awaitingAnswer: Bool { pending.map { $0.expires > Date() } ?? false }
     private let speech: AVSpeechSynthesizer
@@ -43,9 +45,11 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     /// Apps where dictating right after launch should start a fresh document.
     private static let newDocApps: Set<String> = ["com.apple.Notes", "com.apple.TextEdit", "com.apple.iWork.Pages"]
 
-    init(brain: Brain, speech: AVSpeechSynthesizer = AVSpeechSynthesizer()) {
+    init(brain: Brain, speech: AVSpeechSynthesizer = AVSpeechSynthesizer(),
+         findContact: @escaping (String) async -> Messaging.Person? = Messaging.find) {
         self.brain = brain
         self.speech = speech
+        self.findContact = findContact
         super.init()
         speech.delegate = self
     }
@@ -115,6 +119,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Ask before doing something that can't be undone. The answer arrives as a `.confirm` action.
     func confirm(_ prompt: String, _ run: @escaping () async -> Outcome) -> Outcome {
+        ignoreSendUntil = nil
         pending = (prompt, run, Date().addingTimeInterval(20))
         return .asking(prompt)
     }
@@ -124,7 +129,9 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     static let offlineText = "You're offline. Connect to the internet and ask again."
     private static let offline = Outcome.failed(offlineText)
 
-    private func perform(_ action: Action) async -> Outcome {
+    func perform(_ action: Action, pressReturn: () -> Void = {
+        Keyboard.press(Key.Combo(key: Key.code["return"]!, mods: []))
+    }) async -> Outcome {
         let opened = justOpened
         justOpened = nil
         switch action {
@@ -308,9 +315,11 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             return await textTool(op, source)
 
         case .message(let to, let body, let via):
+            pending = nil      // a "yes" from here on is never for an earlier message
             return await message(to: to, body: body, via: via)
 
         case .email(let to, let subject, let body):
+            pending = nil
             return await email(to: to, subject: subject, body: body)
 
         case .beginDictation:
@@ -327,16 +336,19 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
             return .done
 
         case .confirm(let yes):
+            if !yes { ignoreSendUntil = .now + .seconds(5) }
             // A stray "yeah" with no question pending does nothing (it used to press Return in the front app).
             guard let p = pending, p.expires > Date() else { pending = nil; return .done }
             pending = nil
             return yes ? await p.run() : .info("OK, I won't.")
 
         case .send:
+            // A negation and "send it" can arrive as separate commands, even across listening sessions.
+            if let ignoreSendUntil, .now < ignoreSendUntil { return .info("OK, I won't.") }
             if let p = pending, p.expires > Date() { pending = nil; return await p.run() }
             pending = nil
             // "send it" with nothing to confirm: send what's typed in the current app.
-            Keyboard.press(Key.Combo(key: Key.code["return"]!, mods: []))
+            pressReturn()
             return .done
 
         case .stopListening:
@@ -415,25 +427,30 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     private static let longestText = 6000
 
     private func textTool(_ op: TextTools.Operation, _ source: Action.TextSource) async -> Outcome {
-        let text: String?
-        let before = TextTools.Place.current()
+        let original: String?
+        let before = op.replaces && source == .selection ? TextTools.Place.current() : nil
         switch source {
-        case .selection: text = await TextTools.selectedText()
-        case .page: text = await TextTools.pageText()
-        case .clipboard: text = TextTools.clipboard()
+        case .selection: original = await TextTools.selectedText()
+        case .page: original = await TextTools.pageText()
+        case .clipboard: original = TextTools.clipboard()
         }
-        guard let text else {
+        guard let original else {
             return .failed(source == .clipboard ? "Your clipboard is empty." : "Select some text first.")
         }
+        let text = source == .clipboard ? original : original.trimmingCharacters(in: .whitespacesAndNewlines)
         if op == .read { return .info(String(text.prefix(4000))) }
-        // Looked at again after the copy: being asked the first time makes some apps start describing their text fields.
-        let place = TextTools.Place.current(), start = place?.app == before?.app ? place : nil
+        let place = op.replaces && source == .selection ? TextTools.Place.current() : nil
+        let start = before?.matchesKnownLocation(place) == true ? place : nil
         // The model reads the first 6000 characters; replacing a longer selection with those would lose the rest.
         if op.replaces, text.count > Self.longestText { return .failed("That's too much text to replace at once. Select a shorter part.") }
         let result = await brain.transform(String(text.prefix(Self.longestText)), instruction: op.instruction)
         guard !result.isEmpty else { return .failed("I couldn't do that with this text.") }
         if op.replaces, source == .selection {
-            return await TextTools.replaceSelection(at: start, with: result) ? .done : .info(Self.leftOnClipboard)
+            switch await TextTools.replaceSelection(original, at: start, with: result) {
+            case .pasted: return .done
+            case .copied: return .info(Self.leftOnClipboard)
+            case .clipboardUnavailable: return .failed("I couldn't put the rewritten text on the clipboard.")
+            }
         }
         return .info(result)
     }
@@ -441,7 +458,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
     // MARK: Messaging
 
     private func message(to: String, body: String, via: Messaging.Channel) async -> Outcome {
-        guard let person = await Messaging.find(to) else {
+        guard let person = await findContact(to) else {
             return .failed(Messaging.contactsAllowed ? "I couldn't find \(to) in your contacts."
                            : "I need access to your contacts. Turn it on in ENTITY Voice Settings, Permissions.")
         }
@@ -470,7 +487,7 @@ final class Executor: NSObject, AVSpeechSynthesizerDelegate {
         var name = to
         if let to {
             if let spoken = Messaging.spokenEmail(to) { address = spoken }
-            else if let p = await Messaging.find(to) {
+            else if let p = await findContact(to) {
                 address = p.emails.first
                 name = p.name
                 if address == nil { return .failed("\(p.name) has no email address.") }

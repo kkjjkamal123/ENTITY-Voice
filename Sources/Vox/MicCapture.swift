@@ -6,8 +6,8 @@ protocol Microphone: AnyObject, Sendable {
     var format: AVAudioFormat { get }
     var onError: () -> Void { get set }
     var isRunning: Bool { get }
-    func start() async
-    func stop()
+    @MainActor func start() async
+    @MainActor func stop() async
 }
 
 /// Records one specific microphone (the Mac's own) without going through the system default input.
@@ -68,8 +68,14 @@ final class MicCapture: NSObject, Microphone, AVCaptureAudioDataOutputSampleBuff
 
     var isRunning: Bool { session.isRunning }
 
-    func stop() {
-        queue.sync { session.stopRunning(); pending.frameLength = 0 }
+    func stop() async {
+        await withCheckedContinuation { cont in
+            queue.async {
+                self.session.stopRunning()
+                self.pending.frameLength = 0
+                cont.resume()
+            }
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {

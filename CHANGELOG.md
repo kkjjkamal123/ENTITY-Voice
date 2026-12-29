@@ -5,26 +5,34 @@
 **A clearer popup and new Settings.** You can see at a glance what ENTITY Voice heard, what it is doing and what it answered.
 
 ### New
-- **The popup shows each step as it runs.** Every action gets its own row with a spinner that turns into a check, a
-  warning or an offline sign, so names are shown in full. The answer is now the headline and what was heard steps back.
+- **The popup shows each step as it runs.** Each action gets its own row (the last four stay in view) with a
+  spinner that turns into a check, a warning or an offline sign, and room for its full name. The answer is now the
+  headline and what was heard steps back.
   A yes/no question keeps its step: "yes" finishes it, "no" marks it cancelled.
 - **It keeps its size while you talk** and stays readable over any wallpaper. Long sentences are cut between words, long
   answers get nine lines, and while a step is still running the popup stays a few seconds longer to show how it turns out.
 - **New Settings window** with Liquid Glass cards over the blurred desktop, a grouped sidebar and a live status pill
-  ("Waiting for “Hey Vox”") in the toolbar. Every setting says what it does in one line, and the window can be resized.
+  ("Waiting for “Hey Vox”") in the toolbar. Settings say what they do in one line, and the window can be resized.
 - **What Can I Say?** is a searchable list in seven groups, and every example in it is checked by the test suite.
 - **Setup shows the next step.** Welcome has three steps with live status, and Permissions names the one thing to allow
   next, with required and optional permissions in separate cards.
+- **Clearer text** and action list in the popup and Settings, in light and dark.
 - The menu has icons and sections, and Spotify can be connected from Settings → General too.
 
 ### Fixed
-- **"Fix grammar" and "make this more formal" paste only where the text came from.** If you switch to another app, window
-  or place in the text while they work, nothing is pasted there: the new text waits on the clipboard and ENTITY Voice says so.
+- **"Fix grammar" and "make this more formal" check the selection again before pasting.** If the text or the reported
+  location changes, the result waits on the clipboard. Copying the selection again lets the check work in apps that
+  don't report a selection range. A clipboard write failure is shown in the popup.
+- **Rewritten text keeps the line breaks and spaces around it**, so a paragraph no longer runs into the next one.
+- **"Don't send it" cancels the message, also with a pause in the middle.** "Don't … send it" used to be heard as
+  "send it". A new message also drops the question about the one before it.
 - **Rewriting a very long selection keeps all of it.** Only the first 6,000 characters are rewritten at once, and a longer
   selection used to be replaced by just those. ENTITY Voice now asks for a shorter part.
 - **A quick double ⌥Space with Bluetooth headphones just closes the popup.** It used to say "No microphone is available"
   and then ignore ⌥Space for up to three seconds. A quick tap also stays a tap when the headset takes a moment to connect.
-- A finished timer no longer shows "Listening…" above its message, and neither does a missing microphone.
+- **⌥Space takes priority while the previous microphone session closes.** If you cancel the queued start, “Hey Vox”
+  resumes when hands-free is enabled. A microphone that fails to open is released so you can try again.
+- A missing microphone and a finished timer show their own messages. Single-unit timers use wording like “Your 10-minute timer is done.”
 
 ### Measured (MacBook Air, macOS 27, popup and Settings only, microphone off)
 - Popup hidden and Settings closed: 0.02% CPU, as in 1.5.1. With Settings open: under 1%.

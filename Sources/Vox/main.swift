@@ -101,6 +101,10 @@ if args.contains("--self-test") {
             check("not a duration: \(said)", Parser.duration(said.split(separator: " ").map(String.init)).map(String.init), nil)
         }
 
+        for (label, want) in [("10 minutes", "10-minute"), ("1 hour", "1-hour"), ("1 hour 30 minutes", "1 hour 30 minutes")] {
+            check("timer name: \(label)", Schedule.Alarm(id: UUID(), fire: Date(), label: label, isTimer: true).timerName, want)
+        }
+
         // The text of a message stays in it, even if the recognizer commits every word as it is heard.
         @MainActor func actions(_ said: String) -> [Action] {
             let stream = CommandStream()
@@ -128,7 +132,9 @@ if args.contains("--self-test") {
             override func speak(_ u: AVSpeechUtterance) { current = u }
             override func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool { current = nil; return true }
         }
-        let voice = SilentSpeech(), exec = Executor(brain: Brain(), speech: voice)
+        let voice = SilentSpeech(), exec = Executor(brain: Brain(), speech: voice, findContact: {
+            Messaging.Person(name: $0, phones: [], emails: [])
+        })
         exec.onPrompt = { [unowned exec] _ in exec.stopSpeaking() }      // what opening the mic does in the app
         exec.report(.emptyTrash, exec.confirm("Really?") { .done })
         check("question is spoken", voice.current?.speechString, "Really?")
@@ -140,18 +146,38 @@ if args.contains("--self-test") {
         if let u = voice.current { exec.finished(ObjectIdentifier(u)) }
         check("later speech doesn't revive an old question", "\(exec.awaitingAnswer)", "false")
 
+        /// Runs asynchronous work to its end from here.
+        @MainActor func wait(_ work: @escaping @MainActor () async -> Void) {
+            var done = false
+            Task { @MainActor in await work(); done = true }
+            let deadline = Date().addingTimeInterval(5)
+            while !done, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+            if !done { print("✗ helper check timed out"); exit(1) }
+        }
+        var returns = 0, sent = false
+        wait { _ = await exec.perform(.send, pressReturn: { returns += 1 }) }
+        check("send it presses Return", "\(returns)", "1")
+        _ = exec.confirm("Send the draft?") { sent = true; return .done }
+        let split = actions("Don't. Send it")
+        check("the recognizer split the request", split.map(\.description).joined(separator: ", "), "No, Send")
+        wait {
+            for action in split {
+                _ = await exec.perform(action, pressReturn: { returns += 1 })
+            }
+        }
+        check("split negation never presses Return or sends the draft", "\(returns) \(sent) \(exec.awaitingAnswer)", "1 false false")
+        _ = exec.confirm("Send a fresh draft?") { sent = true; return .done }
+        wait { _ = await exec.perform(.send, pressReturn: { returns += 1 }) }
+        check("send it can answer a fresh confirmation", "\(returns) \(sent) \(exec.awaitingAnswer)", "1 true false")
+        _ = exec.confirm("Send the first one?") { .done }
+        wait { _ = await exec.perform(.message(to: "Test Contact", body: "hi", via: .iMessage)) }
+        check("a new message drops the old question", "\(exec.awaitingAnswer)", "false")
+
         // ⌥Space (or a question) and then silence: the wait ends by itself, once, instead of keeping the mic open.
         let listener = Listener(), now = CFAbsoluteTimeGetCurrent()      // never started: no microphone is opened
         listener.grace(6)
         check("still waiting for a command", "\(listener.isOver(at: now + 5, continuous: true, silenceTimeout: 2))", "false")
         check("silence ends the wait", "\((0..<2).map { _ in listener.isOver(at: now + 7, continuous: true, silenceTimeout: 2) })", "[true, false]")
-
-        /// Runs asynchronous work to its end from here.
-        @MainActor func wait(_ work: @escaping @MainActor () async -> Void) {
-            var done = false
-            Task { @MainActor in await work(); done = true }
-            while !done { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        }
 
         // "Fix grammar" pastes only into the place the text came from; anywhere else the text stays on the clipboard.
         let here = TextTools.Place(app: 1, window: AXUIElementCreateApplication(1), field: AXUIElementCreateApplication(2), selection: CFRange(location: 5, length: 9))
@@ -166,10 +192,38 @@ if args.contains("--self-test") {
         let board = NSPasteboard(name: .init("vox.self-test"))      // never the user's clipboard, and nothing is typed
         for (name, now) in [("another app", otherApp), ("another window", otherWindow), ("another field", otherField), ("the cursor moved", movedCursor), ("no app in front", nil)] {
             board.clearContents()
-            var pasted = true
-            wait { pasted = await TextTools.replaceSelection(at: here, with: "Fixed text", now: now, on: board) }
-            check("fix grammar, then \(name)", "\(pasted) \(board.string(forType: .string) ?? "")", "false Fixed text")
+            var result = TextTools.Replacement.pasted
+            wait { result = await TextTools.replaceSelection("Fixd text", at: here, with: "Fixed text", current: { now }, copy: { "Fixd text" }, paste: {}, on: board) }
+            check("fix grammar, then \(name)", "\(result) \(board.string(forType: .string) ?? "")", "copied Fixed text")
         }
+        // A web page that doesn't say what is selected: copying again shows that the user clicked somewhere else.
+        var unseen = here
+        unseen.field = nil; unseen.selection = nil
+        var beforeCopy = unseen
+        beforeCopy.field = here.window
+        check("copy can reveal the same window's text field", "\(beforeCopy.matchesKnownLocation(here))", "true")
+        check("copy cannot move to a different known window or selection", "\(here.matchesKnownLocation(otherWindow) || here.matchesKnownLocation(movedCursor))", "false")
+        for copied in [nil, "Other text"] {
+            var result = TextTools.Replacement.pasted
+            wait { result = await TextTools.replaceSelection("Fixd text", at: unseen, with: "Fixed text", current: { unseen }, copy: { copied }, paste: {}, on: board) }
+            check("selection not described, then \(copied ?? "nothing") selected", "\(result) \(board.string(forType: .string) ?? "")", "copied Fixed text")
+        }
+        var current = unseen, pastedText: String?, result = TextTools.Replacement.clipboardUnavailable
+        let original = "\n\tFixd text \n\n", replacement = "\n\tFixed text \n\n"
+        check("grammar replacement preserves surrounding whitespace", TextTools.spaced("Fixed text", like: original), replacement)
+        wait {
+            result = await TextTools.replaceSelection(original, at: unseen, with: "Fixed text", current: { current },
+                copy: { current = otherApp; return original }, paste: { pastedText = board.string(forType: .string) }, on: board)
+        }
+        check("focus changed during copy, so nothing was pasted", "\(result) \(pastedText == nil) \(board.string(forType: .string) == replacement)", "copied true true")
+        board.clearContents()
+        board.setString("Previous clipboard", forType: .string)
+        wait {
+            result = await TextTools.replaceSelection(original, at: unseen, with: "Fixed text", current: { unseen },
+                copy: { original }, paste: { pastedText = board.string(forType: .string) }, on: board)
+        }
+        check("the same unseen selection is replaced with its whitespace", result == .pasted ? pastedText : nil, replacement)
+        check("paste restores the clipboard", board.string(forType: .string), "Previous clipboard")
         board.releaseGlobally()
 
         // Every example in "What Can I Say?" is a command the rules know.
@@ -205,32 +259,99 @@ if args.contains("--self-test") {
         check("popup: no", steps(), "Empty Trash: stopped")
         check("popup: long text keeps whole words", HUDModel.tail("remind me to send the summary to everyone", limit: 20), "… summary to everyone")
 
-        // A quick double ⌥Space while the mic is still opening (Bluetooth headphones on): it just closes again.
-        /// A microphone that takes a moment to open, like the real one, and records nothing.
+        // Control exactly when opening and closing complete, without the speech model or an audio device.
         final class SlowMicrophone: Microphone, @unchecked Sendable {
             let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
             var onError: () -> Void = {}
-            var opening = false, stopped = false, isRunning = false
-            func start() async { opening = true; try? await Task.sleep(for: .milliseconds(300)); isRunning = !stopped }
-            func stop() { stopped = true; isRunning = false }
-        }
-        let mic = SlowMicrophone(), tapped = Listener()
-        var ended = "", closing = 0.0
-        tapped.testMicrophone = mic
-        wait {
-            let start = Task { @MainActor in
-                do { try await tapped.start(); ended = "listening" } catch is CancellationError { ended = "cancelled" } catch { ended = error.localizedDescription }
+            var opening: CheckedContinuation<Void, Never>?, closing: CheckedContinuation<Void, Never>?
+            var isRunning = false
+            @MainActor func start() async { await withCheckedContinuation { opening = $0 } }
+            @MainActor func stop() async {
+                await withCheckedContinuation { closing = $0 }
+                isRunning = false
             }
-            while !mic.opening, ended.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
-            let t = Date()
-            await tapped.stop()
-            closing = Date().timeIntervalSince(t)
-            await start.value
         }
-        if mic.opening {
-            check("double tap while the mic opens", ended, "cancelled")
-            check("the mic is closed after it, at once", "\(tapped.running || mic.isRunning || closing > 2)", "false")
-        } else { print("(double tap not checked: \(ended))") }
+        let listenerUnderTest = Listener(), first = SlowMicrophone(), second = SlowMicrophone()
+        listenerUnderTest.testMicrophone = first
+        wait {
+            let start = Task.immediate { @MainActor () -> String in
+                do { try await listenerUnderTest.start(); return "listening" }
+                catch is CancellationError { return "cancelled" }
+                catch { return error.localizedDescription }
+            }
+            check("tap starts opening the microphone", "\(first.opening != nil)", "true")
+            let stop = Task.immediate { @MainActor in await listenerUnderTest.stop() }
+            while first.closing == nil { await Task.yield() }
+            listenerUnderTest.testMicrophone = second
+            let again = Task.immediate { @MainActor () -> String in
+                do { try await listenerUnderTest.start(); return "listening" }
+                catch is CancellationError { return "cancelled" }
+                catch { return error.localizedDescription }
+            }
+            check("tap waits for the previous microphone to close", "\(listenerUnderTest.waiting) \(second.opening == nil)", "true true")
+            let cancel = Task.immediate { @MainActor in await listenerUnderTest.stop() }
+            check("another tap clears the pending start immediately", "\(listenerUnderTest.waiting)", "false")
+            first.isRunning = true
+            first.opening?.resume()
+            var enabled = true
+            let disabled = Task.immediate { @MainActor in
+                do { try await listenerUnderTest.start(continuous: true, shouldStart: { enabled }); return false }
+                catch { return error is CancellationError }
+            }
+            enabled = false
+            let resumeHandsFree = Task.immediate { @MainActor in try await listenerUnderTest.start(continuous: true) }
+            first.closing?.resume()
+            await stop.value
+            await cancel.value
+            check("double tap while the mic opens", await start.value, "cancelled")
+            check("closed while waiting for the last session", await again.value, "cancelled")
+            check("the first microphone is closed", "\(first.isRunning)", "false")
+
+            while second.opening == nil { await Task.yield() }
+            second.isRunning = true
+            second.opening?.resume()
+            check("a queued Hey Vox start can be disabled during shutdown", "\(await disabled.value)", "true")
+            check("Hey Vox resumes after a cancelled waiting start", "\((try? await resumeHandsFree.value) != nil && listenerUnderTest.running && listenerUnderTest.continuous)", "true")
+            let close = Task.immediate { @MainActor in await listenerUnderTest.stop() }
+            while second.closing == nil { await Task.yield() }
+            second.closing?.resume()
+            await close.value
+            check("stop releases the restarted microphone", "\(listenerUnderTest.running || second.isRunning)", "false")
+
+            // While the last session closes, ⌥Space goes before "Hey Vox"; a mic that won't open is an error, and is let go.
+            let third = SlowMicrophone(), broken = SlowMicrophone()
+            listenerUnderTest.testMicrophone = third
+            let opened = Task.immediate { @MainActor in try? await listenerUnderTest.start() }
+            third.isRunning = true
+            third.opening?.resume()
+            await opened.value
+            do {
+                try await listenerUnderTest.start(continuous: true)
+                check("Hey Vox defers to an active hotkey session", "started", "cancelled")
+            } catch {
+                check("Hey Vox defers to an active hotkey session", error is CancellationError ? "cancelled" : error.localizedDescription, "cancelled")
+            }
+            let closeThird = Task.immediate { @MainActor in await listenerUnderTest.stop() }
+            while third.closing == nil { await Task.yield() }
+            listenerUnderTest.testMicrophone = broken
+            let handsFree = Task.immediate { @MainActor () -> String in
+                do { try await listenerUnderTest.start(continuous: true); return "listening" }
+                catch is CancellationError { return "gave way" }
+                catch { return error.localizedDescription }
+            }
+            let pressed = Task.immediate { @MainActor () -> String in
+                do { try await listenerUnderTest.start(); return "listening" } catch { return error.localizedDescription }
+            }
+            third.closing?.resume()
+            await closeThird.value
+            check("Hey Vox gives way to ⌥Space", await handsFree.value, "gave way")
+            while broken.opening == nil { await Task.yield() }
+            broken.opening?.resume()
+            while broken.closing == nil { await Task.yield() }
+            broken.closing?.resume()
+            check("a microphone that doesn't open is reported", await pressed.value, "The microphone didn't start")
+            check("and let go", "\(listenerUnderTest.running || listenerUnderTest.waiting)", "false")
+        }
         check("a tap is not a hold", "\([0.08, 0.39, 0.41, 2].map { Hotkey.held(from: 100, to: 100 + $0) })", "[false, false, true, true]")
 
         print("\(total - failed)/\(total) passed")
@@ -399,7 +520,7 @@ if let i = args.firstIndex(of: "--lifecycle-test"), i + 1 < args.count {
                     await l.stop()
                 default:  // start again before the previous stop finished
                     try? await l.start(continuous: continuous)
-                    let stop = Task { @MainActor in await l.stop() }
+                    let stop = Task.immediate { @MainActor in await l.stop() }
                     do { try await l.start(continuous: !continuous) } catch { failures += 1 }
                     await stop.value
                     await l.stop()

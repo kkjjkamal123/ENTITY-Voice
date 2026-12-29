@@ -157,13 +157,20 @@ struct SettingsView: View {
 
 // MARK: Building blocks
 
+/// The system's secondary, green and orange fall to 2–3:1 on light glass; these keep their hue and stay readable in both modes.
+extension Color {
+    static let quiet = Color.primary.opacity(0.74)
+    static let good = Color.green.mix(with: .primary, by: 0.35)
+    static let attention = Color.orange.mix(with: .primary, by: 0.2)
+}
+
 private struct Brand: View {
     var body: some View {
         HStack(spacing: 10) {
             MarkTile(size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text("ENTITY Voice").font(.system(size: 13, weight: .semibold))
-                Text("Version \(AboutPane.version)").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Version \(AboutPane.version)").font(.system(size: 11)).foregroundStyle(Color.quiet)
             }
         }
         .padding(.top, 2)
@@ -253,7 +260,7 @@ private struct Row<Control: View>: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                if let help { Text(help).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if let help { Text(help).font(.callout).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 0)
             control.labelsHidden().fixedSize()
@@ -311,7 +318,7 @@ private struct WelcomePane: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Meet ENTITY Voice").font(.system(size: 30, weight: .bold, design: .rounded))
                     Text("A voice assistant that runs on your Mac. Commands start while you're still talking, and your voice stays here.")
-                        .font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.title3).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Card(title: "Three steps to your first command") {
@@ -395,7 +402,7 @@ private struct GeneralPane: View {
                           help: "Sends just your question to DuckDuckGo. Off: the on-device model answers alone.", isOn: $settings.webAnswers)
                 Label("Speech is always recognized on this Mac. Weather, rates and songs use the web when you ask.",
                       systemImage: "lock.fill")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Color.quiet)
             }
             Card(title: "Startup") {
                 SwitchRow(title: "Open at login", help: "ENTITY Voice starts quietly in the menu bar.", isOn: $login)
@@ -425,9 +432,9 @@ private struct VoicePane: View {
                 }
                 Row(title: "Speed") {
                     Slider(value: $settings.speechRate, in: 0.4...0.62) { Text("Speed") } minimumValueLabel: {
-                        Image(systemName: "tortoise.fill").foregroundStyle(.secondary).accessibilityLabel("Slower")
+                        Image(systemName: "tortoise.fill").foregroundStyle(Color.quiet).accessibilityLabel("Slower")
                     } maximumValueLabel: {
-                        Image(systemName: "hare.fill").foregroundStyle(.secondary).accessibilityLabel("Faster")
+                        Image(systemName: "hare.fill").foregroundStyle(Color.quiet).accessibilityLabel("Faster")
                     }
                     .frame(width: 260)
                 }
@@ -440,13 +447,14 @@ private struct VoicePane: View {
             }
             if !voices.contains(where: { $0.quality != .default }) {
                 Card(title: "Get a natural-sounding voice", symbol: "sparkles") {
-                    Text("macOS offers free Premium voices that sound far more natural, such as Ava and Zoe.")
-                    path(1, "Open Read & Speak, then System Voice, then Manage Voices.")
+                    Row(title: "Premium voices are free", help: "They sound far more natural, such as Ava and Zoe.") {
+                        Button("Open Read & Speak") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
+                        }
+                    }
+                    path(1, "In Read & Speak, open System Voice, then Manage Voices.")
                     path(2, "Choose English (United States) and download “Ava (Premium)” or “Zoe (Premium)”.")
                     path(3, "Come back here and pick it as the voice.")
-                    Button("Open Read & Speak Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
-                    }
                 }
             }
         }
@@ -459,7 +467,7 @@ private struct VoicePane: View {
 
 private struct AllowedLabel: View {
     var body: some View {
-        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green).labelStyle(.titleAndIcon)
+        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Color.good).labelStyle(.titleAndIcon)
     }
 }
 
@@ -474,7 +482,7 @@ private struct PermissionsPane: View {
             Card(title: "Optional, for more commands") { ForEach(Permissions.Kind.allCases.filter { !$0.required }) { row($0) } }
             Label("Your voice stays on this Mac. Only the lookups you ask for go to the web.",
                   systemImage: "lock.fill")
-                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 4)
+                .font(.callout).foregroundStyle(Color.quiet).padding(.horizontal, 4)
         }
         .animation(.smooth(duration: 0.3), value: perms.states)
         .task { await perms.watch() }
@@ -511,7 +519,7 @@ private struct PermissionsPane: View {
             SymbolTile(symbol: kind.symbol, color: kind.required ? .accentColor : .gray)
             Row(title: kind.title, help: kind.why) {
                 switch perms.states[kind] {
-                case nil: Text("Checking…").foregroundStyle(.secondary)
+                case nil: Text("Checking…").foregroundStyle(Color.quiet)
                 case .granted: AllowedLabel()
                 default: Button(perms.button(kind)) { Task { await perms.request(kind) } }.accessibilityLabel("\(perms.button(kind)): \(kind.title)")
                 }
@@ -531,13 +539,13 @@ struct CommandsPane: View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Start with “Hey Vox”, or hold ⌥ Space. Join commands with “and”. These are examples: use your own words, and the on-device model works out the rest.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color.quiet).accessibilityHidden(true)
                     TextField("Search commands", text: $query).textFieldStyle(.plain)
                     if !query.isEmpty {
                         Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
-                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.quiet)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -617,8 +625,8 @@ private struct AboutPane: View {
             VStack(spacing: 8) {
                 MarkTile(size: 112).padding(.bottom, 6)
                 Text("ENTITY Voice").font(.system(size: 28, weight: .bold, design: .rounded))
-                Text("Version \(Self.version)").foregroundStyle(.secondary).textSelection(.enabled)
-                Text("On-device voice control for your Mac.").font(.title3).foregroundStyle(.secondary)
+                Text("Version \(Self.version)").foregroundStyle(Color.quiet).textSelection(.enabled)
+                Text("On-device voice control for your Mac.").font(.title3).foregroundStyle(Color.quiet)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 10)
@@ -636,7 +644,7 @@ private struct AboutPane: View {
                 }
             }
             .buttonStyle(.glass)
-            Text("© 2026 ENTITY").font(.caption).foregroundStyle(.secondary)
+            Text("© 2026 ENTITY").font(.caption).foregroundStyle(Color.quiet)
         }
     }
 

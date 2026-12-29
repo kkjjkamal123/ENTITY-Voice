@@ -85,8 +85,11 @@ enum Parser {
         add(["yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "sure", "ok do it", "yes please", "correct",
              "haan", "ha", "han"], .confirm(true))
         // Confirms a pending question, or presses Return to send what's typed. "Yes" alone never presses keys.
-        add(["send", "send it", "send that", "send this", "send message", "send the message"], .send)
-        add(["no", "nope", "don't", "dont", "no thanks", "don't send", "dont send", "nahi", "na"], .confirm(false))
+        let sends = ["send", "send it", "send that", "send this", "send message", "send the message"]
+        add(sends, .send)
+        let negations = ["don't", "dont", "do not", "no don't"]
+        add(["no", "nope", "no thanks", "nahi", "na"] + negations, .confirm(false))
+        for negation in negations { add(sends.map { negation + " " + $0 }, .confirm(false)) }
         add(["escape", "press escape", "hit escape"], .keys(cmd("escape", []), label: "Escape"))
         add(["volume up", "turn up the volume", "turn volume up", "turn it up", "louder", "increase volume", "raise volume"], .media(0, label: "Volume up"))
         add(["volume down", "turn down the volume", "turn volume down", "turn it down", "quieter", "decrease volume", "lower volume"], .media(1, label: "Volume down"))
@@ -204,7 +207,8 @@ enum Parser {
     }
 
     static func normalize(_ raw: String) -> String {
-        let n = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:\"“”()"))
+        let n = raw.lowercased().replacingOccurrences(of: "’", with: "'")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:\"“”()"))
         return n == "wi-fi" || n == "wi‑fi" ? "wifi" : n
     }
 
@@ -246,7 +250,10 @@ enum Parser {
             // "send…" may become "send a message to …": never press Return mid-sentence.
             var sends = false
             if case .send = a { sends = true }
-            return Parsed(actions: [a], eager: !longer, verb: .other, prefixOfLonger: different || verbLike || sends)
+            // Keep "don't … send it" together if the recognizer commits the first words during a pause.
+            var negatesSend = false
+            if case .confirm(false) = a { negatesSend = longer && phrase != "no" }
+            return Parsed(actions: [a], eager: !longer, verb: .other, prefixOfLonger: different || verbLike || sends || negatesSend)
         }
 
         if w.first == "press" || w.first == "hit", let combo = Key.parseCombo(Array(w.dropFirst())) {
